@@ -129,7 +129,9 @@ _t = root.findChild(QObject, "voiceVolumeTrack"); _at = lambda pc: _t.mapToScene
 check("the voice volume: 175% as it comes", _said() == "175%", _said()); commands.clear(); QTest.mousePress(view, Qt.LeftButton, Qt.NoModifier, _at(20)); QTest.mouseMove(view, _at(60)); a = _said(); QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, _at(60))
 check("the voice volume: a slide to 200%, in steps of five", a == "200%" and commands == [(23, 200)], (a, commands)); root.setProperty("voiceVolume", 200); check("and it stays", _said() == "200%")
 commands.clear(); QTest.mousePress(view, Qt.LeftButton, Qt.NoModifier, _at(50)); QTest.mouseMove(view, _at(100) + QPoint(60, 0)); QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, _at(100) + QPoint(60, 0)); check("no further than 300%", commands == [(23, 300)], commands); root.setProperty("voiceVolume", 100)
-check("the names on the advanced screen are whole", all(_whole(n) for n in ("Voice channel",)) and not _whole_would("Voice on its own volume"))
+check("when a phone connects: its music, as it comes", root.property("keepRadio") == 0); commands.clear(); tap(*find("Car's sound")); root.setProperty("keepRadio", 1); tap(*find("Phone's music")); check("the car's sound, and back: command 32", commands == [(32, 1), (32, 0)], commands); root.setProperty("keepRadio", 0)
+root.setProperty("oldUnit30", 1); check("an IHU 3.0 has it too", find("Car's sound") is not None and find("Voice channel") is None); root.setProperty("oldUnit30", 0)
+check("the names on the advanced screen are whole", all(_whole(n) for n in ("Voice channel", "When a phone\nconnects")) and not _whole_would("Voice on its own volume"))
 low = lambda: rows_of("advancedRows"); check("the advanced screen fits, and the roundabouts are there; no live map without the map", low() <= 56 + 856 and find("Roundabouts") is not None and find("Live map") is None and find("Turn by turn") is None, low()); shot("2-advanced")
 tap(*find("Back")); check("back closes the advanced screen", root.property("advanced") is False)
 

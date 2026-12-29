@@ -80,6 +80,7 @@ typedef struct {
   int hud_guidance;                                    /* 1: the next turn on the head-up display and in the driver display's own place for it (hud.c), in a car that has a head-up display. Off as it comes */
   int car_position;                                    /* 1: the phone is offered the position from the car's own GPS (an IHU 3.2). 0, as it comes: the phone uses its own */
   int live_touch;                                      /* 1: a test. The phone is told that the driver display takes fingers, and Map zoom on the settings page sends a pinch. settings.txt only */
+  int keep_radio;                                      /* 1: a phone that wants to play as it connects, without anybody having asked for it in the car, does not get the car's sound: a radio that plays goes on. 0, as it comes: it gets it */
 } settings;
 extern settings g_set;
 void settings_load(void);
@@ -202,12 +203,13 @@ extern volatile unsigned screen_drawn;
 void sound_start(void);
 void sound_data(int stream, const u8 *p, u32 n);
 void sound_aac(const u8 *p, u32 n);                    /* the music as AAC */
-void sound_way(int wireless);                          /* how much is kept in hand: through the air it comes in gusts */
+void sound_way(int wireless);                          /* a new session. How much is kept in hand: through the air it comes in gusts */
 void sound_stream(int stream, int on);
 void sound_focus(int wish);                            /* the phone's: AA_EV_AUDIO_FOCUS */
 void sound_quiet(void);                                /* the session is over */
 extern volatile int sound_ours;
 void sound_mic(int on);                                /* the phone listens, or no longer */
+void sound_user(void);                                 /* the user has just done something in the car that may start music: see keep_radio */
 void mic_start(void);
 void mic_open(int on);
 

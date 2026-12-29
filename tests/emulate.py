@@ -220,6 +220,7 @@ class Car:
     log, played, mic_open, mic_add, ends = [], {}, 0, [], {}
     mode = 2                                           # of the display; 12: a picture is on the unit's video plane
     view, theme = 2, 0                                 # what the car's menu has the driver display show, and its look
+    asked = 0                                          # how often it was asked for its sound, the one that music has
     decodes = False                                    # on an IHU 3.0: the car's own decoder is at work, in another program, so its named events exist
 
 
@@ -757,6 +758,7 @@ def on_call(_uc, at, _size, _):
     elif n.startswith("?AddEventCallback@QVICIFHUInfo"): Car.hu = arg(1); r = 1
     elif n.startswith(("?RequestAudioOutputE", "?RequestAudioOutputI", "?RequestAudioInputE")):       # it asks the listener, on the same thread, before it returns
         if "InputE" in n: Car.log.append(("claims", "microphone"))
+        if "OutputE" in n: Car.asked += 1
         slot, yes = (4, Car.sound_free) if "OutputE" in n else (1, Car.second_free) if "OutputI" in n else (10, Car.mic_free)
         uc.reg_write(R[0], Car.listener); uc.reg_write(R[1], int(yes)); uc.reg_write(UC_ARM_REG_PC, u32(u32(Car.listener) + 4 * slot))
         return
@@ -2932,6 +2934,60 @@ def story_156():
     check("the big screen has felt none of it", not p.touches, p.touches)
     p.map_touches.clear(); emit("command(int,int)", 31, 1); advance(100); unplug(); advance(3000); p = new_phone(); plug(p); check("the cable pulled in the middle of it: the next connection is as ever", session(p)); advance(1000)
     check("and nothing of the old pinch goes on there", not p.map_touches, p.map_touches); pinch(1, 120, 240); unplug(); advance(2500)
+
+
+class Radio:                                             # for the stories of keep_radio: a phone that plays all the time, and what is heard of it
+    def __init__(self, keep):
+        os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("keep_radio = 1\r\n" * keep)
+        start(); place(4); advance(4000); self.connect(); every.append(self.flow)
+    def connect(self): self.p = new_phone(); plug(self.p); check("a picture", session(self.p)); self.p.message(4, 0x8001, pb((1, 1), (2, 0))); self.t0, self.sent = now, 0
+    def flow(self):
+        while Usb.connected and now - self.t0 > self.sent * 40: self.sent += 1; self.p.data(4, self.sent * 40000, struct.pack("<3840h", *[8000] * 3840))
+    def wants(self, what, ms=600): self.p.message(0, 18, pb((1, what))); advance(ms); return self.p.last(0, 19)      # 1: the sound, 4: gives it back
+    def heard(self, ms):
+        n = len(Car.played.get(5, b"")); advance(ms); b = Car.played.get(5, b"")[n:]
+        return sum(abs(v) == 8000 for v in struct.unpack("<%dh" % (len(b) // 2), b)) / 96      # ms of the music
+GAIN, LOSS, GAIN_ITSELF, LOSS_ITSELF = [(1, 1), (2, 0)], [(1, 3), (2, 0)], [(1, 1), (2, 1)], [(1, 3), (2, 1)]
+def touch(): emit("finger(int,int,int,int)", 0, 1, 5000, 5000); emit("finger(int,int,int,int)", 1, 1, 5000, 5000)
+
+
+def story_160():
+    """keep_radio: the phone gets the car's sound only if somebody has just asked for music in the car"""
+    r = Radio(1); wants, heard = r.wants, r.heard; check("the page shows it", props["keepRadio"] == 1)
+    a = wants(4); b = wants(1); check("a phone that wants to play as it connects is refused", (a, b) == (LOSS, LOSS), (a, b))
+    check("the car was not asked for its sound, and nothing is played", Car.asked == 0 and heard(1500) == 0 and not [x for x in Car.log if x[0] == "open"], (Car.asked, Car.log))
+    touch(); a = wants(1); b = heard(1000); check("a finger on its picture, and it gets the sound and is heard", a == GAIN and Car.asked > 0 and b > 900, (a, Car.asked, b))
+    advance(11000); n = Car.log.count(("close",)); p0 = len(Car.played[5]); t = now; a = wants(4, 200); b = wants(1, 200); advance(600); s = Car.played[5][p0:]; loud = sum(abs(v) == 8000 for v in struct.unpack("<%dh" % (len(s) // 2), s)) / 96
+    check("the next song, long after the touch: given, without a gap", (a, b) == (LOSS, GAIN) and Car.log.count(("close",)) == n and loud > now - t - 60, (a, b, loud, now - t))
+    # the driver picks the radio. The car would give the sound to anybody who asks for it: that is what silenced the radio
+    tell_car(6, 0); advance(300); check("the radio is picked: the phone is told", r.p.last(0, 19) == LOSS_ITSELF, r.p.last(0, 19)); advance(11000); n = Car.asked
+    a = wants(1); check("it wants to go on: refused, the radio plays on", a == LOSS and Car.asked == n and heard(500) == 0, (a, Car.asked - n))
+    window_event(6, 0x01000083); window_event(7, 0x01000083); a = wants(1); b = heard(500); check("the next key first: given", a == GAIN and Car.asked > n and b > 400, (a, b))
+    # a telephone call
+    advance(11000); tell_car(6, 0); advance(3000); n = Car.asked; tell_car(6, 1); advance(500); a = r.p.last(0, 19); check("after a call the car gives the sound back, and the phone is told", a == GAIN_ITSELF and heard(500) > 400, a)
+    tell_car(6, 0); advance(3000); a = wants(4), wants(1); tell_car(6, 1); advance(500); b = r.p.last(0, 19); check("also if it gave up its wish and was refused during the call", a == (LOSS, LOSS) and b == GAIN_ITSELF and heard(500) > 400, (a, b))
+    # by voice, with a question longer than the ten seconds
+    advance(11000); tell_car(6, 0); advance(300); r.p.message(7, 0x8005, pb((1, 1), (4, 2))); advance(15000); a = Car.mic_open; r.p.message(7, 0x8005, pb((1, 0))); b = wants(1)
+    check("music asked for by voice, right as the microphone closes: given", a and b == GAIN, (a, b))
+    tell_car(6, 0); advance(11000); check("and that is over after ten seconds too", wants(1) == LOSS)
+    touch(); check("and no phone is stuck: a tap on play is enough again", wants(1) == GAIN and heard(500) > 400)
+
+
+def story_161():
+    """keep_radio: what was done in the last session does not count in the next"""
+    r = Radio(1); touch(); check("a touch, and it plays", r.wants(1) == GAIN)
+    r.p.message(7, 0x8005, pb((1, 1), (4, 2))); advance(500); tell_car(6, 0); advance(300); touch(); advance(100); t = now; a = Car.mic_open; every.remove(r.flow); unplug(); advance(100); r.connect(); every.append(r.flow)
+    b = r.wants(1); check("the radio is picked, a last touch, the cable pulled while the phone listens: %d ms later the next session is refused" % (now - t), a and b == LOSS and now - t < 10000 and r.heard(500) == 0, (a, b, now - t))
+    touch(); check("its own first touch counts", r.wants(1) == GAIN and r.heard(500) > 400)
+
+
+def story_162():
+    """keep_radio as it comes: 0, the phone gets the sound whenever it asks; and switched on on the page"""
+    r = Radio(0); text = lambda: open(os.path.join(DATA, "settings.txt")).read(); check("off as it comes", props["keepRadio"] == 0)
+    a = r.wants(4), r.wants(1); b = r.heard(1000); check("no touch, and it gets the sound and is heard", a == (LOSS, GAIN) and Car.asked > 0 and b > 900, (a, Car.asked, b))
+    emit("command(int,int)", 32, 1); advance(300); check("switched on: kept, and the phone plays on", props["keepRadio"] == 1 and "keep_radio = 1" in text() and r.heard(500) > 400, text())
+    tell_car(6, 0); advance(300); check("the radio is picked: from now on it is refused", r.wants(1) == LOSS); emit("command(int,int)", 32, 0); advance(300)
+    check("switched off: at once as before", r.wants(1) == GAIN and "keep_radio = 0" in text())
 
 
 try:

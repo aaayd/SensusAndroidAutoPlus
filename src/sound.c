@@ -31,7 +31,13 @@ static inline void ring_set_out(ring *r, u32 v) { __atomic_store_n(&r->out, v, _
 /* Kept in hand before a stream starts: so much, or less if no more has come for `quiet`. Through the air it comes in gusts, and a hole is worse than a delay. */
 static const struct { u32 hand, speech_hand, quiet, speech_quiet, most, left; } ways[2] = { { 80, 80, 60, 60, 1500, 300 }, { 600, 200, 700, 250, 2000, 800 } };
 static volatile int way;
-void sound_way(int wireless) { way = wireless != 0; }
+
+/* With keep_radio, the phone gets the car's sound only if somebody in the car has just asked for music. This is when: a finger on its picture, a key, the voice button, the microphone.
+ * Forgotten as a session begins, before its phone can say a word; not as one ends: the microphone is closed after that, on a thread of its own, and would be remembered. */
+#define JUST_NOW 10000                                 /* ms */
+static volatile u32 acted;                             /* 0: not in this session */
+void sound_user(void) { __atomic_store_n(&acted, GetTickCount() | 1, __ATOMIC_RELEASE); }
+void sound_way(int wireless) { way = wireless != 0; __atomic_store_n(&acted, 0, __ATOMIC_RELEASE); }
 
 void sound_data(int stream, const u8 *p, u32 n)
 {
@@ -134,7 +140,7 @@ static int find_owner(void)
   return heard;
 }
 
-void sound_mic(int on) { __atomic_store_n(&mic_on, on != 0, __ATOMIC_RELEASE); }
+void sound_mic(int on) { sound_user(); __atomic_store_n(&mic_on, on != 0, __ATOMIC_RELEASE); }      /* in this order: what was asked for by voice may want the sound right as the microphone closes */
 
 DWORD sound_device(int type, const char *what)
 {
@@ -229,6 +235,14 @@ static void answer(int state, int by_itself)
 static int music_wanted;                               /* the phone has asked for the sound and not given it back */
 static int info_kept;
 
+/* 1: nobody has asked for music here, so the car is not asked for its sound. That is all: the phone is told "loss" as when the car refuses, and its wish is kept as then, for the car may
+ * give the sound by itself, after a telephone call say. Whether the radio plays is not known, only that the sound is not ours. */
+static int left_to_car(void)
+{
+  u32 u = __atomic_load_n(&acted, __ATOMIC_ACQUIRE);
+  return g_set.keep_radio && !__atomic_load_n(&mic_on, __ATOMIC_ACQUIRE) && !(u && (int)(GetTickCount() - u) < JUST_NOW);
+}
+
 static void wishes(void)
 {
   if (__atomic_exchange_n(&quiet, 0, __ATOMIC_ACQUIRE)) {                                         /* the session is over */
@@ -241,7 +255,8 @@ static void wishes(void)
   int w = __atomic_load_n(&wish, __ATOMIC_RELAXED);
   LOG("[sound] the phone %s", w == 1 ? "wants the sound" : w == 2 ? "wants the sound for a moment" : w == 3 ? "wants to speak over other sound" : "gives the sound back");
   if (w == 1) {
-    if (!sound_ours && resources) { int r = ask(resources) & 0xFF; for (int i = 0; i < 20 && !sound_ours; i++) Sleep(25); LOG("[sound] asked the car for its sound: %d, it is %s", r, sound_ours ? "ours" : "another's"); }
+    if (!sound_ours && left_to_car()) LOG("[sound] nobody has asked for music here: the car keeps its sound");
+    else if (!sound_ours && resources) { int r = ask(resources) & 0xFF; for (int i = 0; i < 20 && !sound_ours; i++) Sleep(25); LOG("[sound] asked the car for its sound: %d, it is %s", r, sound_ours ? "ours" : "another's"); }
     music_wanted = 1;
     answer(sound_ours ? AA_FOCUS_GAIN : AA_FOCUS_LOSS, 0);
   } else if (w == 2 || w == 3) {

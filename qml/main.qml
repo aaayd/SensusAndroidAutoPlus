@@ -108,6 +108,7 @@ Item {
     property int carPosition: 0                     // 1: the phone is offered the position from the car's own GPS; not on an IHU 3.0
     property int turnPictures: 1                    // 1: a roundabout is shown with the navigation app's own picture
     property int voiceVolume: 175                   // how loud directions and the assistant are beside the music, in percent of how the phone sends them
+    property int keepRadio: 0                       // 1: a phone that starts to play by itself does not take the sound from the car's radio
     property int voiceSource: 0                     // 1: directions and the assistant on the car's own source for them, with its own volume
     property int oldUnit30: 0                       // an IHU 3.0, which has none of that
     property int mapArea: 0                         // how much of the live map the driver display's theme leaves free: 0 as the car's own, 1 larger, 2 all of it
@@ -471,7 +472,7 @@ Item {
         MouseArea { anchors.fill: parent }     // nothing leaks through to the page behind
         Column {
             objectName: "advancedRows"
-            x: 24; y: 20; width: parent.width - 48; spacing: 14
+            x: 24; y: 14; width: parent.width - 48; spacing: 10
             Item {
                 width: parent.width; height: 60
                 Press { width: 120; height: 60; label: "Back"; onHit: plane.advanced = false }
@@ -479,15 +480,15 @@ Item {
             }
             Step { objectName: "picturesAhead"; width: parent.width; height: 100; name: "Frames ahead (cable)"; hint: "Fewer: quicker to the touch. More: smoother."; now: plane.picturesAhead; lo: 1; hi: 12; onPicked: plane.command(17, value) }
             Slide { objectName: "voiceVolume"; width: parent.width; height: 100; name: "Voice volume"; hint: "Directions, assistant"; now: plane.voiceVolume; lo: 50; hi: 300; by: 5; onPicked: plane.command(23, value) }
-            Card {
-                objectName: "voiceSource"; visible: plane.oldUnit30 === 0
-                width: parent.width; height: 88
-                Choice { width: parent.width; height: 88; name: "Voice channel"; values: [0, 1]; texts: ["With music", "Car's own"]; now: plane.voiceSource; onPicked: plane.command(22, value) }
-            }
-            Card {
-                objectName: "carPosition"; visible: plane.oldUnit30 === 0
-                width: parent.width; height: 88
-                Choice { width: parent.width; height: 88; name: "Position"; values: [0, 1]; texts: ["Phone", "Car"]; now: plane.carPosition; onPicked: { if (value !== now) { plane.command(28, value); plane.askAnew(); } } }
+            Card {                                 // three lines in one card: with a card for each, the page with a live map of one's own size did not fit
+                width: parent.width; height: three.height
+                Column {
+                    id: three
+                    width: parent.width
+                    Choice { objectName: "keepRadio"; width: parent.width; height: 76; name: "When a phone\nconnects"; values: [0, 1]; texts: ["Phone's music", "Car's sound"]; now: plane.keepRadio; onPicked: plane.command(32, value) }
+                    Choice { objectName: "voiceSource"; visible: plane.oldUnit30 === 0; width: parent.width; height: 76; name: "Voice channel"; values: [0, 1]; texts: ["With music", "Car's own"]; now: plane.voiceSource; onPicked: plane.command(22, value) }
+                    Choice { objectName: "carPosition"; visible: plane.oldUnit30 === 0; width: parent.width; height: 76; name: "Position"; values: [0, 1]; texts: ["Phone", "Car"]; now: plane.carPosition; onPicked: { if (value !== now) { plane.command(28, value); plane.askAnew(); } } }
+                }
             }
             Text { text: "Driver display"; color: plane.soft; font.pixelSize: 27 }
             Card {
