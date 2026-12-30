@@ -43,6 +43,11 @@ If the phone takes the connection but does not answer, stop its head unit server
 makes no hole. The app decodes it itself (`core/aac.c`). A phone that does not send usable AAC is asked once more, for plain samples, and `wifi_aac` goes to 0 by itself. On the cable nothing has
 changed. In the log, `[sound]` lines count the holes and say how long the decoding took. **Not tried in a car yet.**
 
+## How the phone is found on the cable
+On an IHU 3.1 or 3.2 the app looks for the phone while its page is still loading, and has it switch to Android Auto as soon as the page is there. Up to 3.8.3 it gave the car's own Android Auto four seconds to do that first; in the logs of
+143 starts of one car it never did, as it does not hear of the phone while this app is open. A phone that the car's own Android Auto has already is reset once, and put on the driver's list again right away, as that app empties the list. An IHU 3.0 keeps
+the waits it was tried with. In the log: `[usb] found before the page is up`, `[usb] try 1`, `the phone is an accessory now, after ... ms`. If the first try fails often in your car, please send that log.
+
 ## Beside the car's own Android Auto
 While Android Auto+ is open, the car's own Android Auto is kept off the phone. To use that one again, close the app and plug the phone in anew.
 
@@ -147,7 +152,7 @@ Made small, the app goes on showing Android Auto over the whole width, at the sa
 (*Open Android Auto* leads back) and make it full screen. The phone is asked to lay itself out for the smaller place; one that does not do it shows the upper part of its picture there. In the log, `[session] small view` says which. When the app is not on the screen at all, the phone stops sending pictures.
 
 **Full screen by itself** (*Settings*, on by default): the app goes to full screen a second after it is opened. When the car starts it, the unit puts it on the home screen collapsed and may take
-full screen back while it is still starting; then the app asks again, a few times at most, until it stays or you touch something in the small view. Off, it opens as the car opens it.
+full screen back while it is still starting, in some cars for a minute or two; so the app asks for it during two minutes, until it stays or you touch something in the small view. Off, it opens as the car opens it.
 
 ## The certificate
 A phone only talks to a car that shows a head unit certificate signed for Android Auto. Android Auto+ ships with the public one

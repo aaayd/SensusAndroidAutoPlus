@@ -106,7 +106,7 @@ public:
   AutoShell(QQuickView *v, QIVIBuiltInSystemUI *ui)
     : QObject(0), view(v), sysui(ui), timer(0), ticks(0), changing(false), allowed(false), loaded(false), frames(0), blank(0), beat(0), quick(0), beats(0), seen(0),
       described(0), told_keys(0), logs_seen(~0u), pressed(0), touches(false), mouse_only(-1), shown(-1), told_size(0), told_taken(0), plane_rows(0), pages(0), top(0), smaller(false), last(), said(),
-      by_car(false), done(false), opened(false), at(0), at_since(0), since(0), last_ask(0), asked_closed(0), asked_open(0), born(GetTickCount()), tick(born), clock(wall()) { }
+      by_car(false), done(false), opened(false), at(0), at_since(0), since(0), last_ask(0), asked_closed(0), asked_open(0), given(0), born(GetTickCount()), tick(born), clock(wall()) { }
 
   const QMetaObject *metaObject() const override { return &shell_meta; }
   void *qt_metacast(const char *name) override { return name && same(name, "AutoShell") ? this : QObject::qt_metacast(name); }
@@ -246,7 +246,7 @@ public:
   void startedByCar(const char *why)
   {
     LOG("[view] %s: full screen by itself is %s", why, g_set.full ? "on" : "off");
-    by_car = true; done = opened = false; asked_closed = asked_open = 0;
+    by_car = true; done = opened = false; asked_closed = asked_open = given = 0;
     since = at_since = beats;
   }
 
@@ -375,27 +375,29 @@ private:
 
   /* Full screen by itself (the setting full_screen).
    *   Opened by the user: once, a second later. Asked for again and again, the app could not be made small.
-   *   Started by the car (or awake again with it): the unit starts it collapsed and is still busy with its own screens.
-   * Seen in a car: opened after 33 s, full screen granted, and taken back 4.6 s later. So it is asked for three times while
-   * the app is collapsed, which the unit may or may not grant, a second after it is opened, and at most twice more
-   * if full screen did not last ten seconds. A finger or a button in the small view ends it: somebody wants it so. */
+   *   Started by the car (or awake again with it): the unit starts it collapsed and is still busy with its own screens, in some cars for
+   * one or two minutes. So it is asked for during two minutes: while the app is collapsed after 2, 7 and 15 s and then every ten, and once
+   * it is open a second later, and every five seconds until it is given. Given and taken back again (seen in a car, 4.6 s later) it is asked
+   * for four times more at most, the last two after a wait of 15 s: the unit is not told from somebody who makes it small. If it lasts
+   * ten seconds, or with a finger or a button in the small view, that is the end of it: somebody wants it so.
+   * In the logs of one 3.2 the unit never answered while the app was collapsed (69 times), and nearly always within a second when it was open. */
   void fullByItself()
   {
-    static const unsigned closed[3] = { 100, 350, 750 };      /* 2, 7 and 15 s */
-    if (last.layoutState != at) { at = last.layoutState; at_since = beats; }
+    enum { SECOND = 50, LONG = 120 * SECOND };
+    if (last.layoutState != at) { if (last.layoutState == 4) given++; at = last.layoutState; at_since = beats; }
     if (done || changing || !sysui || !g_set.full) return;
-    unsigned now = beats - since, held = beats - at_since;
+    unsigned now = beats - since, held = beats - at_since, quiet = beats - last_ask;
     if (at == 4) {
       opened = true;
-      if (!by_car || held >= 500) { done = true; if (by_car) LOG("[view] full screen stays"); }
+      if (!by_car || held >= 10 * SECOND) { done = true; if (by_car) LOG("[view] full screen stays"); }
     } else if (at == 3) {
       opened = true;
-      if (!allowed || now < 50 || held < 50 || (asked_open && beats - last_ask < 250)) return;
-      if (asked_open >= (by_car ? 3 : 1)) { done = true; LOG("[view] full screen is not asked for again"); return; }
+      if (!allowed || now < SECOND || held < SECOND || (asked_open && quiet < 5 * SECOND) || (given >= 3 && held < 15 * SECOND)) return;
+      if (asked_open && (!by_car || given >= 5 || now >= LONG)) { done = true; LOG("[view] full screen is not asked for again"); return; }
       asked_open++; last_ask = beats;
       onFull();
-    } else if (at == 2 && by_car && !opened && asked_closed < 3 && now >= closed[asked_closed]) {
-      asked_closed++;
+    } else if (at == 2 && by_car && !opened && now < LONG && now >= 2 * SECOND && (!asked_closed || quiet >= (asked_closed == 1 ? 5u : asked_closed == 2 ? 8u : 10u) * SECOND)) {
+      asked_closed++; last_ask = beats;
       LOG("[view] still collapsed after the car's start, time %d:", asked_closed);
       onFull();
     }
@@ -506,7 +508,7 @@ private:
   ui_state said;
   bool by_car, done, opened;                           /* fullByItself: started by the car; no more asking; was open since */
   unsigned at, at_since, since, last_ask;              /* the state, and beats: since when, when it began, the last request */
-  int asked_closed, asked_open;
+  int asked_closed, asked_open, given;
   unsigned born, tick;                                 /* slept */
   int clock;
 };
