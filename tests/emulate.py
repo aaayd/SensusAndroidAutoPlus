@@ -3062,6 +3062,25 @@ def story_161():
     touch(); check("its own first touch counts", r.wants(1) == GAIN and r.heard(500) > 400)
 
 
+def story_163():
+    """keep_radio: play pressed on the phone itself gets the sound, music that goes on by itself does not"""
+    r = Radio(1); wants, heard = r.wants, r.heard; plays = lambda on: r.p.message(10, 0x8001, pb((1, 2 if on else 3), (3, 7)))
+    plays(1); a = wants(1); check("music that goes on by itself at the connection: refused", a == LOSS and Car.asked == 0, a)
+    plays(0); advance(5000); plays(1); a = wants(1); check("also a few seconds later", a == LOSS and Car.asked == 0, a)
+    plays(0); advance(21000); check("it stands still: nothing is asked of the car", Car.asked == 0)
+    plays(1); a = wants(1); b = heard(500); check("play on the phone: it says so and asks, and is heard", a == GAIN and b > 400 and "play was pressed on it" in the_log(), (a, b))
+    tell_car(6, 0); advance(300); check("the radio is picked", r.p.last(0, 19) == LOSS_ITSELF); n = Car.asked; plays(0); advance(3500); a = wants(1)
+    check("the phone tries again at once: refused, the radio plays on", a == LOSS and Car.asked == n and heard(500) == 0, (a, Car.asked - n))
+    advance(8000); a = wants(1); plays(1); b = heard(500); check("play on the phone again, and this time it asks before it says so", a == GAIN and b > 400, (a, b))
+    tell_car(6, 0); advance(300); n = Car.asked
+    for i in range(12): plays(1); advance(1000)
+    a = wants(1); check("a phone that says all the time that it plays, whatever it is told: refused", a == LOSS and Car.asked == n and heard(500) == 0, (a, Car.asked - n))
+    plays(0); advance(1000); plays(1); a = wants(1); check("a short stop, as between two songs, does not count", a == LOSS and Car.asked == n, a)
+    plays(0); advance(4000); plays(1); check("a longer one does", wants(1) == GAIN)
+    every.remove(r.flow); unplug(); advance(100); r.connect(); every.append(r.flow); tell_car(6, 0); advance(300); n = Car.asked
+    plays(0); advance(6000); plays(1); a = wants(1); check("the next session begins anew: refused", a == LOSS and Car.asked == n, a)
+
+
 def story_162():
     """keep_radio as it comes: 0, the phone gets the sound whenever it asks; and switched on on the page"""
     r = Radio(0); text = lambda: open(os.path.join(DATA, "settings.txt")).read(); check("off as it comes", props["keepRadio"] == 0)

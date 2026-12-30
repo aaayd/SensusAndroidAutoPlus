@@ -168,8 +168,9 @@ phone the app cannot find on its own — not the network's gateway, not a usual 
 `hide_clock` 0/1, `right_hand_drive` 0/1, `bluetooth_address`, `keep_pictures` 0/1, `full_screen` 0/1, `small_layout` 0/1 (0: the phone is not asked to fit into the small view)
 
 With `keep_radio = 1` (*Car's sound*) a phone that wants to play gets the car's sound only if somebody has just asked for it in the car: within the last 10 seconds a finger touched the phone's picture, a play, next or previous button was pressed,
-the voice button was held, or the phone listened to the microphone. Otherwise it is refused, and what plays in the car goes on. While the sound is the phone's, the next song comes as ever; the same holds after a telephone call, if the car gives the sound back.
-Its limits: play pressed on the phone itself is refused, it has to be pressed in the car. The app cannot know whether the radio plays, so without a radio the phone's music does not go on by itself either. And any touch of the phone's picture counts, whatever it was for,
+the voice button was held, or the phone listened to the microphone. Or if play was pressed on the phone itself, which the app concludes from this: the phone has said that its music stands still, for 3 seconds at least, the connection is up for 20 seconds,
+and the car did not take the sound within the last 5 (the log: `play was pressed on it`). Otherwise it is refused, and what plays in the car goes on. While the sound is the phone's, the next song comes as ever; the same holds after a telephone call, if the car gives the sound back.
+Its limits: play pressed on the phone right after the connection, or right after the radio was chosen, is refused; press it again, or in the car. An app on the phone that starts to play by itself later on gets the sound. A phone that does not tell whether it plays has to be started in the car. The app cannot know whether the radio plays, so without a radio the phone's music does not go on by itself either. And any touch of the phone's picture counts, whatever it was for,
 so a phone that starts its music by itself within 10 seconds of one gets the sound. 0, as it comes: the phone gets it whenever it asks.
 
 ## Logs

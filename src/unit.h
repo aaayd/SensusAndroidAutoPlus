@@ -209,6 +209,8 @@ void sound_focus(int wish);                            /* the phone's: AA_EV_AUD
 void sound_quiet(void);                                /* the session is over */
 extern volatile int sound_ours;
 void sound_mic(int on);                                /* the phone listens, or no longer */
+void sound_runs(void);                                 /* the session is up */
+void sound_playing(int on);                            /* the phone says that its music plays, or stands still */
 void sound_user(void);                                 /* the user has just done something in the car that may start music: see keep_radio */
 void mic_start(void);
 void mic_open(int on);
