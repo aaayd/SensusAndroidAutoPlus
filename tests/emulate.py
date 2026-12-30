@@ -446,7 +446,7 @@ def on_call(_uc, at, _size, _):
         if wstr(arg(5)) == "AAProdigy_hud": assert arg(4) == 4096; Hud.at = Hud.at or alloc(4096); shared["AAProdigy_hud"] = Hud.at
         if wstr(arg(5)) == "UI_FUNCDB_QUEUE_FUNCTION_14":
             assert arg(4) == 0x10410
-            if Fdb.here and not Fdb.at: Fdb.at = alloc(0x10410); w32(Fdb.at, 0x10410, 0x10400, 0, 0, 0); shared["UI_FUNCDB_QUEUE_FUNCTION_14"] = Fdb.at; every.append(Fdb.live)
+            if Fdb.here and not Fdb.at: Fdb.at = alloc(0x10410); w32(Fdb.at, 0x10410, 0x10400, 0, 0, 0); shared["UI_FUNCDB_QUEUE_FUNCTION_14"] = Fdb.at; every.append(Fdb.live); Fdb.held = Fdb.left > 0; w32(Fdb.at + 8, 8, 0, 4 if Fdb.left else 0, Fdb.left)
         r = handle(None); maps[r] = shared.get(wstr(arg(5))); last_error = 183 if maps[r] else 0
     elif n == "MapViewOfFile": r = maps[arg(0)]; assert arg(1) == 4 or (arg(1) == 6 and r in (Hud.at, Hud.picture, Fdb.at)), "only for reading"
     elif n == "OpenProcess": assert arg(2) == 0x777; r = handle("DIMManager")
@@ -866,6 +866,8 @@ class Fdb:                                               # DIMManager's end of i
     # its memory, as src/hudmem.c looks at it: the program (a sum over zeros is patched into nothing: `code` is what is read there), and the table of the drawn pictures
     draws = 500                                          # ms until a picture is there
     memory, code, keeper, files, writes, moved, lossy, missing = False, b"", 0x300000, {}, [], False, False, {}
+    blind = False                                        # the code can be read, and the table of the pictures is not where it was
+    left, busy = 0, False                                # the queue as another run left it: that word is in it, answered, and DIMManager waits. busy: somebody goes on calling
     def png(kind, number, w, h, size):
         im = Image.new("RGBA", (w, h), (0, 0, 0, 0)); im.paste((255, 255, 255, 255), (4, 4, w - 4, h - 4)); b = io.BytesIO(); im.save(b, "PNG"); b = b.getvalue()
         k = b.index(b"IDAT") - 4; fill = b"tEXt" + b"x\0" + b"y" * (size - len(b) - 14); return b[:k] + struct.pack(">I", len(fill) - 4) + fill + struct.pack(">I", zlib.crc32(fill)) + b[k:]
@@ -888,6 +890,7 @@ class Fdb:                                               # DIMManager's end of i
             num = [k for k, s in Fdb.slots.items() if f[0] in s.get("files", {}).values()]; assert num and not (Fdb.shown and Fdb.shown["picture"] == num[0]), "a write into what is shown"
             if not Fdb.lossy or len(Fdb.writes) % 2 == 0: Fdb.files[f[0]][at - f[0]:at - f[0] + n] = uc.mem_read(buf, n)
             return 1
+        if Fdb.blind and at == 0x165724: return 0
         for a, b in [(0x11000, Fdb.code), (0x165724, struct.pack("<I", 0x200000)), (0x200090, struct.pack("<I", Fdb.keeper)), (Fdb.keeper, Fdb.table())] + list(Fdb.files.items()):
             if a <= at and at + n <= a + len(b): uc.mem_write(buf, bytes(b[at - a:at - a + n])); return 1
         return 0
@@ -895,6 +898,7 @@ class Fdb:                                               # DIMManager's end of i
     def live():
         if not Fdb.at: return
         seen, wake = (Fdb.names[n] for n in Fdb.names); sync = u32(Fdb.at + 16)
+        if Fdb.busy: w32(Fdb.at + 20, 0xE0000 + int(now) // 500); return
         if Fdb.held:
             if events[seen]:                             # its answer was seen
                 events[seen] = False; Fdb.held = False
@@ -3221,7 +3225,9 @@ def story_170():
     w32(at, 90, 120, 90, 0x806); advance(3000); check("no room for any: none, and it is not tried over and over", size()[3] == 0 and the_log().count("cannot be made small enough") == 1); unplug(); advance(2500)
 
 
-def queue_on(kind=2): os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("hud_guidance = 1\r\n"); Hud.kind = kind; start(); place(4); p = new_phone(); plug(p); check("a picture", session(p)); return p
+def queue_on(kind=2):
+    if not Fdb.code: memory_on(); Fdb.blind = True      # the stories that do not look at the pictures: an arrow is there after its time
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("hud_guidance = 1\r\n"); Hud.kind = kind; start(); place(4); p = new_phone(); plug(p); check("a picture", session(p)); return p
 
 
 def story_161():
@@ -3230,7 +3236,7 @@ def story_161():
     p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8005, pb((1, 350))); p.message(9, 0x8004, pb((1, "\u897f\u901a\u308a"), (2, 1), (3, 4))); advance(2600); f = Fdb.shown
     check("first the words, at once", f and not f["picture"] and (f["next"], f["far"], f["road"], f["line"]) == ("Next:", "350 m", "\u897f\u901a\u308a", "350 m \u897f\u901a\u308a"), ascii(f)); check("a mark on the disk by then, and a word for the next run", hud_mark() and os.path.exists(os.path.join(DATA, "hud.shown")), (hud_mark(), os.listdir(DATA)))
     advance(4500); g = (Fdb.shown or {}).get("glyph"); check("then the arrow to the left", g and (g["symbol"], g["route"], g["direction"], g["lanes"]) == (1, 12, 6, 0), ascii(Fdb.shown)); check("nothing is loaded into DIMManager", not Hud.loads and not Hud.at)
-    advance(8000); check("the mark is gone", not hud_mark()); n = len(Fdb.calls); advance(7000); check("sent again now and then, not all the time", 5 <= len(Fdb.calls) - n <= 12, len(Fdb.calls) - n)
+    advance(8000); check("a mark of another kind after some seconds", hud_mark() and open(os.path.join(DATA, "hud.try")).read() == "2"); advance(50000); check("after a minute it is gone", not hud_mark()); n = len(Fdb.calls); advance(7000); check("sent again now and then, not all the time", 5 <= len(Fdb.calls) - n <= 12, len(Fdb.calls) - n)
     p.message(9, 0x8005, pb((1, 300))); advance(500); check("the distance goes on under the same picture", Fdb.shown["far"] == "300 m" and Fdb.shown["glyph"] is g)
     p.message(9, 0x8004, pb((1, "B"), (2, 2), (3, 4))); advance(2500); check("the next turn: the last one stays whole until it is drawn", Fdb.shown["glyph"] is g and Fdb.shown["road"] == "\u897f\u901a\u308a", ascii(Fdb.shown)); advance(2500); g = Fdb.shown["glyph"]; check("then the new one, words and all", g["route"] == 4 and Fdb.shown["road"] == "B", Fdb.shown); advance(2000); check("and the old picture is dropped", len(Fdb.slots) == 1, Fdb.slots)
     want = {(1, 5): 10, (2, 5): 6, (1, 3): 14, (2, 3): 2, (1, 6): 10, (2, 6): 6, (1, 9): 14, (2, 9): 2, (3, 14): 0}; got = {}
@@ -3289,7 +3295,7 @@ def story_164():
     t = now; g = Fdb.shown["picture"]; turn(7, "B"); far(300)
     while Fdb.shown["road"] != "B" and now - t < 5000: advance(100)
     check("the next turn is there after less than 2 s", now - t < 2000, now - t); advance(2500); check("the car's pictures of the driver display are as they were", all(bytes(Fdb.files[a]) == Fdb.png(k, 0, 96, 110, 0x900) for s in Fdb.slots.values() for k, a in s["files"].items() if k not in (10, 13))); check("the old ones are dropped", len(Fdb.slots) == 1, Fdb.slots)
-    p.message(9, 0x8004, pb((1, "R"), (2, 2), (3, 13), (5, 2), (6, 270))); advance(3000); hud_file().save(os.path.join(OUT_HUD, "round.png")); emit("command(int,int)", 32, 2); advance(3000); check("the test picture", (0xFF, 0x30, 0x30) in inks(hud_file())); hud_file().save(os.path.join(OUT_HUD, "test.png"))
+    p.message(9, 0x8004, pb((1, "R"), (2, 2), (3, 13), (5, 2), (6, 270))); advance(3000); hud_file().save(os.path.join(OUT_HUD, "round.png")); tell_car(2, 1, 0, who=Car.hu); emit("command(int,int)", 32, 2); advance(3000); check("the test picture", (0xFF, 0x30, 0x30) in inks(hud_file())); hud_file().save(os.path.join(OUT_HUD, "test.png"))
     emit("command(int,int)", 32, 0); n = len(Fdb.writes); advance(3000); check("the car's arrow again", inks(hud_file()) == {(255, 255, 255)} and len(Fdb.writes) == n); emit("command(int,int)", 32, 1); advance(2500)
     turn(42, "Home"); far(1800); advance(2500); check("no more turns up to the end: straight on", Fdb.shown["glyph"] and Fdb.shown["glyph"]["route"] == 0 and Fdb.shown["road"] == "Home", Fdb.shown); far(30); advance(2500); check("there: the side it is on", Fdb.shown["glyph"]["route"] == 2 and Fdb.shown["far"] == "30 m", Fdb.shown); turn(41, "Home"); far(30); advance(2500); check("on the left", Fdb.shown["glyph"]["route"] == 14, Fdb.shown)
     Fdb.lossy = True; Fdb.writes = []; turn(8, "C"); advance(3500); check("a write that is not kept: the car's own is put back, and stays from then on", len(Fdb.writes) == 2 and inks(hud_file()) == {(255, 255, 255)} and "the car's own is back" in the_log(), (Fdb.writes, inks(hud_file())))
@@ -3350,7 +3356,7 @@ def story_177():
     log = the_log(); check("neither titles nor words in the log", not any(w in log for w in ("first", "again", "Tune", "Unknown", "\u6b4c")) and "[lyrics] 5 lines" in log or "[lyrics] 6 lines" in log, [l for l in log.splitlines() if "[lyrics]" in l]); emit("command(int,int)", 33, 0); play(0, 5); check("switched off", not Fdb.shown); unplug(); advance(3000); check("nothing flashed", not Fdb.flashes and not Fdb.wrong, Fdb.flashes)
 
 
-def story_178():
+def story_178(known=True):
     """the words of a song in the place of the arrow: an experiment"""
     import json, subprocess
     os.makedirs(DATA, exist_ok=True); exe = shutil.which("openssl") or os.path.join(os.path.dirname(os.path.dirname(shutil.which("git"))), "usr", "bin", "openssl.exe")
@@ -3370,7 +3376,11 @@ def story_178():
                 assert not (f and f["words"] and f["glyph"]) or hud_file().size == (194, 83)
                 got.append((s + k / 5, f["picture"] if f and f["glyph"] and f["words"] else 0, f and f["line"]))
         return got
-    drawn = {}; emit("command(int,int)", 33, 3); check("kept", "hud_song = 3" in open(os.path.join(DATA, "settings.txt")).read()); say("Tune"); x = play(0, 39)
+    drawn = {}
+    if not known:
+        emit("command(int,int)", 33, 3); say("Tune"); x = play(0, 14); check("in the line for words, and nothing is written", not any(n for _, n, _ in x) and not Fdb.writes and any(l == "one" for _, _, l in x), ascii(x))
+        tell_car(2, 1, 0, who=Car.hu); x = play(14, 24); check("the car says that it stands: at the arrow", any(n for _, n, _ in x), ascii(x)); unplug(); advance(2500); return
+    emit("command(int,int)", 33, 3); check("kept", "hud_song = 3" in open(os.path.join(DATA, "settings.txt")).read()); tell_car(2, 1, 0, who=Car.hu); say("Tune"); x = play(0, 39)
     texts = [t for t, _ in Ink.drawn]; check("the unit draws the rows, a long line in two, two short lines together", texts[:7] == ["one", LONG[:8], LONG[8:], "two", "three", "four", "five"], ascii(texts))
     runs = []
     for t, n, l in x:
@@ -3393,6 +3403,11 @@ def story_178():
     check("a mark on the disk while words come", os.path.exists(os.path.join(DATA, "hud.laidwords"))); play(11, 1, False); advance(12000); check("and none, nor anything on the displays, after them", not os.path.exists(os.path.join(DATA, "hud.laidwords")) and not Fdb.shown and not Fdb.slots, (Fdb.shown, sorted(Fdb.slots)))
     Fdb.writes = []; Fdb.lossy = True; x = play(5, 14); check("a picture that is not kept: the line for words from then on", "words cannot be put there" in the_log() and any(l == "one" for _, _, l in x) and not any(n for _, n, _ in x), ascii(x)); Fdb.lossy = False
     log = the_log(); check("no words in the log", not any(w in log for w in ("three", "Tune", "last\n", LONG[:4])), [l for l in log.splitlines() if "[hud] words" in l]); check("nothing flashed", not Fdb.flashes and not Fdb.wrong, Fdb.flashes); unplug(); advance(2500)
+
+
+def story_192():
+    """words in the place of the arrow: the app has begun anew, and the car has not said yet whether it drives"""
+    story_178(False)
 
 
 def story_168():
@@ -3418,7 +3433,7 @@ def story_174():
     p.message(9, 0x8003, pb((1, 1))); a, b, c, d = step(8), step(8, (1,), (1, -5)), step(8, (-5,), (-5,)), step(7, (-4,), (1,), (5,)); dim = lambda im, x0, y0, x1, y1: sum(im.getpixel((x, y))[:3] == ROAD for x in range(x0, x1) for y in range(y0, y1))
     check("without lanes only the arrow; with them the roads they lead into, in grey", ROAD not in inks(a) and ROAD in inks(b) and ROAD in inks(d), (inks(a), inks(b))); check("lanes that all go one way tell of no other road", ROAD not in inks(c), inks(c))
     check("straight on is there, and to the left, where no lane goes, nothing", dim(b, 85, 0, 110, 25) > 100 and not dim(b, 55, 25, 78, 60) and dim(d, 85, 0, 110, 25) > 100 and dim(d, 116, 25, 140, 60) > 100, (dim(b, 85, 0, 110, 25), dim(b, 55, 25, 78, 60)))
-    p.message(9, 0x8003, pb((1, 2))); advance(5000); check("the route ends", not Fdb.shown); emit("command(int,int)", 32, 2); seen, pics = [], []
+    p.message(9, 0x8003, pb((1, 2))); advance(5000); check("the route ends", not Fdb.shown); emit("command(int,int)", 32, 2); advance(1500); check("the car has not said yet that it stands: no test", props["hudPicture"] == 1 and not Fdb.shown); tell_car(2, 1, 0, who=Car.hu); emit("command(int,int)", 32, 2); seen, pics = [], []
     for k in range(8): advance(5600 if not k else 7000); f = Fdb.shown; seen.append(f and f["road"]); im = hud_file() if f and f["glyph"] else None; pics.append(im and im.tobytes()); im and im.save(os.path.join(OUT_HUD, "tour%d.png" % (k + 1)))
     check("all of them without a route, each with the word that it is a test", seen == ["Test %d/8" % (k + 1) for k in range(8)] and None not in pics and len(set(pics)) == 8, (seen, len(set(pics)))); advance(6000); check("then it is ours, kept, and nothing is shown", props["hudPicture"] == 1 and not Fdb.shown and "hud_picture = 1" in open(os.path.join(DATA, "settings.txt")).read(), (props["hudPicture"], Fdb.shown))
     emit("command(int,int)", 32, 2); advance(4000); tell_car(2, 3, 1, who=Car.hu); advance(1500); check("the car drives off: no test any more", props["hudPicture"] == 1 and not Fdb.shown, (props["hudPicture"], Fdb.shown)); tell_car(2, 1, 0, who=Car.hu)
@@ -3461,29 +3476,63 @@ def story_176():
 
 
 def story_165():
-    """our own picture: another DIMManager is not written into; one that ends after it switches it off"""
+    """another DIMManager than the one that is known is sent nothing"""
     memory_on(False); p = queue_on(); emit("command(int,int)", 32, 1); p.message(9, 0x8004, pb((1, "X"), (2, 1), (3, 4))); advance(8000)
-    check("a program that is not known: the car's arrow, after its time", Fdb.shown and Fdb.shown["glyph"] and not Fdb.writes and "not the one that is known" in the_log(), Fdb.shown); unplug(); advance(2500)
+    check("not one call, no mark, and it is said which one it is", not Fdb.calls and not Fdb.writes and not hud_mark() and "not the one that is known, nothing is shown" in the_log(), Fdb.calls); check("Android Auto goes on", props["projecting"] == 1); unplug(); advance(2500)
 
 
 def story_172():
-    """our own picture: parts of DIMManager's code are not in the memory yet; or never"""
-    memory_on(); Fdb.missing = {0x11000: 1, 0x40000: 2, 0x93000: 2}; p = queue_on(); emit("command(int,int)", 32, 1); p.message(9, 0x8004, pb((1, "X"), (2, 1), (3, 4))); advance(8000)
-    check("the car's arrow meanwhile, nothing is written, and it is said what is missing", Fdb.shown["glyph"] and not Fdb.writes and "3 of 131 parts cannot be read" in the_log(), Fdb.writes)
+    """parts of DIMManager's code are not in the memory yet"""
+    memory_on(); Fdb.missing = {0x11000: 1, 0x40000: 2, 0x93000: 2}; p = queue_on(); emit("command(int,int)", 32, 1); p.message(9, 0x8004, pb((1, "X"), (2, 1), (3, 4))); advance(4000)
+    check("nothing is sent meanwhile, and it is said what is missing", not Fdb.calls and not Fdb.writes and not hud_mark() and "3 of 131 parts cannot be read" in the_log(), Fdb.calls); advance(6000); check("then the turn", Fdb.shown and Fdb.shown["glyph"], Fdb.shown)
     p.message(9, 0x8004, pb((1, "Y"), (2, 2), (3, 4))); advance(3000); im = hud_file(); check("then the arrow is ours", im and inks(im) == {(0x40, 0xF0, 0xE0)}, im and inks(im)); check("as soon as all of it was there", not Fdb.missing and "DIMManager's code: 6b0dacab" in the_log(), Fdb.missing); unplug(); advance(2500)
 
 
 def story_173():
-    """our own picture: a part of DIMManager's code can never be read"""
+    """a part of DIMManager's code can never be read"""
     memory_on(); Fdb.missing = {0x40000: 10 ** 9}; p = queue_on(); emit("command(int,int)", 32, 1)
     for k in range(40): p.message(9, 0x8004, pb((1, "X%d" % k), (2, 1 + k % 2), (3, 4))); advance(4000)
-    check("the car's arrow stays, nothing is written, and it is given up", Fdb.shown["glyph"] and not Fdb.writes and "they are left alone" in the_log() and 10 ** 9 - Fdb.missing[0x40000] < 25, (Fdb.writes, Fdb.missing)); unplug(); advance(2500)
+    check("nothing is sent, and it is given up", not Fdb.calls and not Fdb.writes and "parts cannot be read" in the_log() and ": nothing is shown" in the_log() and 10 ** 9 - Fdb.missing[0x40000] < 25, (Fdb.writes, Fdb.missing)); unplug(); advance(2500)
 
 
 def story_166():
     """DIMManager takes no more calls after our picture"""
     memory_on(); p = queue_on(); emit("command(int,int)", 32, 1); p.message(9, 0x8004, pb((1, "X"), (2, 1), (3, 4))); advance(6000); check("ours", Fdb.writes); Fdb.takes = False; advance(9000)
     check("switched off by itself, and kept", props["hudPicture"] == 0 and "hud_picture = 0" in open(os.path.join(DATA, "settings.txt")).read() and "it is the car's arrow again" in the_log()); unplug(); advance(2500)
+
+
+def story_179():
+    """a run that ended between a call and its answer: DIMManager waits, and the next run ends that"""
+    os.makedirs(DATA, exist_ok=True); [open(os.path.join(DATA, n), "w").close() for n in ("hud.shown", "hud.try")]; Fdb.left = 0xE000D; p = queue_on(); advance(3000)
+    check("ended as soon as the app is there, though the display is left alone after such an end", not Fdb.held and not Fdb.wrong and u32(Fdb.at + 16) == 0 and "a call (e000d) was left behind" in the_log() and "left alone until the setting is chosen anew" in the_log(), (Fdb.held, Fdb.wrong))
+    p.message(9, 0x8004, pb((1, "X"), (2, 1), (3, 4))); advance(4000); check("and nothing else is sent", not Fdb.calls, Fdb.calls); emit("command(int,int)", 29, 1); advance(8000); check("chosen anew: the arrow", Fdb.shown and Fdb.shown["glyph"] and not Fdb.wrong, Fdb.shown); unplug(); advance(2500)
+
+
+def story_188():
+    """the same without the word on the disk; and what the car's own HMI calls is left alone"""
+    Fdb.left = 0xE0004; Fdb.busy = True; p = queue_on(); p.message(9, 0x8004, pb((1, "X"), (2, 1), (3, 4))); advance(4000)
+    check("calls that go on are somebody's: not touched", u32(Fdb.at + 16) == 4 and Fdb.held and "left behind" not in the_log() and not Fdb.calls); Fdb.busy = False; w32(Fdb.at + 16, 0); events[Fdb.names["UI_FUNCDB_SERVER_FUNCWAIT_14"]] = True
+    advance(9000); check("they end: the arrow", Fdb.shown and Fdb.shown["glyph"] and not Fdb.wrong, (Fdb.shown, Fdb.wrong)); unplug(); advance(2500)
+
+
+def story_189():
+    """a call that was left behind, found when the phone guides for the first time"""
+    Fdb.left = 0xE0004; p = queue_on(); p.message(9, 0x8004, pb((1, "X"), (2, 1), (3, 4))); advance(2500); check("not at once: it may be somebody's", u32(Fdb.at + 16) == 4 and Fdb.held)
+    advance(9000); check("then it is ended, and the arrow comes", "was left behind" in the_log() and Fdb.shown and Fdb.shown["glyph"] and not Fdb.wrong, (Fdb.shown, Fdb.wrong)); unplug(); advance(2500)
+
+
+def story_190():
+    """a run that ended in its first minute with the head-up display: once more, and with the second it is left alone"""
+    os.makedirs(DATA, exist_ok=True); mark = os.path.join(DATA, "hud.try"); open(mark, "w").write("2"); p = queue_on(); check("said so", "once more, and it is left alone" in the_log())
+    p.message(9, 0x8004, pb((1, "X"), (2, 1), (3, 4))); advance(6000); check("it is tried: the arrow, and until then the mark for a bad end", Fdb.shown and Fdb.shown["glyph"] and open(mark).read() == "1", Fdb.shown)
+    advance(8000); check("after some seconds: the second time in a row", open(mark).read() == "3"); advance(50000); check("a whole minute: all is forgotten", not hud_mark()); unplug(); advance(2500)
+
+
+def story_191():
+    """the second run in a row that ended in its first minute; and the app is closed soon after a route"""
+    os.makedirs(DATA, exist_ok=True); mark = os.path.join(DATA, "hud.try"); open(mark, "w").write("3"); p = queue_on(); p.message(9, 0x8004, pb((1, "X"), (2, 1), (3, 4))); advance(8000)
+    check("left alone, and the mark stays", not Fdb.calls and open(mark).read() == "3" and "left alone until" in the_log(), Fdb.calls); emit("command(int,int)", 29, 1); advance(12000); check("chosen anew: from the beginning", Fdb.shown and open(mark).read() == "2", Fdb.shown)
+    p.message(9, 0x8003, pb((1, 2))); advance(5000); check("the route ends, the minute is not over", not Fdb.shown and hud_mark()); close(); check("the app is closed: that is no bad end", not hud_mark() and not os.path.exists(os.path.join(DATA, "hud.shown")))
 
 
 def story_163():

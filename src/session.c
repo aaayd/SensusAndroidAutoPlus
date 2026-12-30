@@ -432,7 +432,9 @@ void session_map_over(void) { lock_in(&lk); map_over = 1; aa_map(core, 0); lock_
 void session_audio_focus(int state, int by_itself) { if (state == AA_FOCUS_GAIN) dim_again(); if (!core) return; lock_in(&lk); aa_audio_focus(core, state, by_itself); lock_out(&lk); }
 void session_mic(const short *pcm, int samples) { if (!core) return; lock_in(&lk); aa_mic(core, pcm, samples); lock_out(&lk); }
 int session_restricted(void) { return __atomic_load_n(&restricted, __ATOMIC_RELAXED); }
-void session_driving(int r) { lock_in(&lk); restricted = r; if (core) aa_driving(core, r ? AA_DRIVE_RESTRICTED : AA_DRIVE_FREE); lock_out(&lk); }
+static int car_spoke;                                  /* 0: the car has not said yet whether it drives */
+int session_stands(void) { return __atomic_load_n(&car_spoke, __ATOMIC_RELAXED) && !session_restricted(); }
+void session_driving(int r) { lock_in(&lk); restricted = r; car_spoke = 1; if (core) aa_driving(core, r ? AA_DRIVE_RESTRICTED : AA_DRIVE_FREE); lock_out(&lk); }
 void session_night(int n) { lock_in(&lk); at_night = n; if (core) aa_night(core, n); lock_out(&lk); }      /* the live map keeps the theme that its phone was told at the connection, see map_theme there */
 void session_location(int lat, int lon) { lock_in(&lk); placed = 1; place_lat = lat; place_lon = lon; if (core) aa_location(core, lat, lon); lock_out(&lk); }
 void session_key(int code) { if (!core) return; lock_in(&lk); aa_key(core, code, 1); aa_key(core, code, 0); lock_out(&lk); }

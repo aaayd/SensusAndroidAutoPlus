@@ -48,9 +48,10 @@ static u32 code_sum(void)
 }
 static void give_up(void) { if (process) CloseHandle(process); process = 0; if (copy) ihu_free(copy); copy = 0; }
 
+static int tried, known;
+int hudm_never(void) { return tried && !known && !process; }
 int hudm_open(void)
 {
-  static int tried, known;
   static u32 last;
   if (known || (tried && !process)) return known;
   if (tried && GetTickCount() - last < 3000) return 0;
@@ -70,13 +71,13 @@ int hudm_open(void)
   if (missing) {
     DWORD e = GetLastError();
     u32 data = word(DATA);
-    if (tried == 1 || tried > TRIES) LOG("[hud] DIMManager's code: %d of %d parts cannot be read, error %u; its data %x, its pictures %x%s", missing, PAGES, e, data, data ? word(data + PICTURES) : 0, tried > TRIES ? ": they are left alone" : "");
+    if (tried == 1 || tried > TRIES) LOG("[hud] DIMManager's code: %d of %d parts cannot be read, error %u; its data %x, its pictures %x%s", missing, PAGES, e, data, data ? word(data + PICTURES) : 0, tried > TRIES ? ": nothing is shown" : "");
     if (tried++ > TRIES) give_up();
     return 0;
   }
   u32 sum = code_sum();
   known = sum == CODE_SUM;
-  LOG("[hud] DIMManager's code: %x, looked through in %u ms%s", sum, GetTickCount() - began, known ? "" : ": not the one that is known, its pictures are left alone");
+  LOG("[hud] DIMManager's code: %x, looked through in %u ms%s", sum, GetTickCount() - began, known ? "" : ": not the one that is known, nothing is shown");
   if (known) { ihu_free(copy); copy = 0; } else give_up();
   return known;
 }

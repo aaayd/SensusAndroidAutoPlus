@@ -135,6 +135,7 @@ void session_audio_focus(int state, int by_itself);
 void session_mic(const short *pcm, int samples);
 void session_driving(int restricted);
 int session_restricted(void);                           /* 1: the car drives, as far as it says so */
+int session_stands(void);                              /* 1: the car has said that it stands. For what must not be there while it drives: until it speaks, nobody knows */
 void session_night(int night);
 void session_location(int lat_e7, int lon_e7);         /* where the car is, in degrees x 10^7 */
 void session_key(int code);                            /* down and up */

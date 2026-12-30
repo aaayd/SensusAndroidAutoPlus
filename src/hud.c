@@ -14,12 +14,18 @@
 #include "hudpic.h"
 #include "../hud/wire.h"
 #include "hudqueue.h"
+#include "hudmem.h"
 
 static volatile int hold, closing, state;                     /* state 0: not begun, 1: the thread runs, 2: it has given up in this run */
 static hud_share *share;
 static hud_picture *picture;                          /* 0: there is no memory for it, and the car's arrow stays */
 
 static void marker(wchar_t *w) { wsprintfW(w, L"%shud.try", g_data); }
+/* What is in it says how far the last run came, if it ended without a word (see hud_check). It is there for the first minute: one restart of the unit came 11 seconds
+ * after the start of the app, one 13 seconds after the car had set off */
+enum { MARK_NONE, MARK_BEGUN, MARK_ONCE, MARK_TWICE, CAREFUL = 8000, PROVEN = 60000 };
+static int ended_once;
+static volatile int queue_mark;                        /* over the queue: the mark is there */
 static void mark(int on)
 {
   wchar_t w[320];
@@ -27,17 +33,30 @@ static void mark(int on)
   if (!on) { DeleteFileW(w); return; }
   log_flush();
   HANDLE f = CreateFileW(w, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL | 0x80000000u, 0);      /* written through, as in guide.c */
-  if (f != INVALID_HANDLE_VALUE) { FlushFileBuffers(f); CloseHandle(f); }
+  char c = (char)('0' + on);
+  DWORD n;
+  if (f != INVALID_HANDLE_VALUE) { WriteFile(f, &c, 1, &n, 0); FlushFileBuffers(f); CloseHandle(f); }
 }
+static volatile int mending;
+static DWORD mend(void *unused) { (void)unused; hudq_open(); __atomic_store_n(&mending, 0, __ATOMIC_RELEASE); return 0; }
 void hud_check(void)                                   /* at the start, as guide_check */
 {
   wchar_t w[320];
+  if (hudq_left()) {                                   /* also if the setting is off by now, or it is left alone: DIMManager may still wait for the end of our last call */
+    mending = 1;
+    if (!thread_start("head-up display's queue", mend, 0, 0, 252)) mending = 0;
+  }
   marker(w);
   if (!ihu_file_exists(w)) return;
+  HANDLE f = CreateFileW(w, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+  char c = 0;
+  DWORD n = 0;
+  if (f != INVALID_HANDLE_VALUE) { ReadFile(f, &c, 1, &n, 0); CloseHandle(f); }
+  if (n == 1 && c == '0' + MARK_ONCE) { ended_once = 1; LOG("[hud] the last run ended without a word in its first minute with the head-up display: once more, and it is left alone"); return; }
   hold = 1;
   LOGE("[hud] the last run ended badly with the head-up display: it is left alone until the setting is chosen anew");
 }
-void hud_dare(void) { if (hold) { mark(0); hold = 0; } }
+void hud_dare(void) { if (hold || ended_once) { if (!queue_mark) mark(0); hold = ended_once = 0; } }
 
 /* ---- a turn in the car's numbers: what DIMManager's own tables make of them is an arrow of the car's. 0: there is no arrow, only words ---- */
 static int hud_sign(hud_turn *t, int sign, int angle)
@@ -224,7 +243,7 @@ static void take_line(int at, int lasts, const char *s)
 static void tell_screens(const ui_state *u, int alone)
 {
   hudq_screens(0, 0, 0, beside);
-  if (!alone || g_set.hud_song != 3 || !u->playing || session_restricted()) return;      /* while the car drives they are in the line for words */
+  if (!alone || g_set.hud_song != 3 || !u->playing || !session_stands()) return;      /* while the car drives they are in the line for words */
   if (!screen && !(screen = ihu_alloc(SCREENS * sizeof *screen))) return;
   if (!lyrics_all(u, &screens_new, take_line)) return;
   if (screens_of != screens_new) { screens_of = screens_new; screens = 0; }      /* a song without any */
@@ -329,7 +348,7 @@ static int touring(ui_state *u, u32 now)               /* 1: u is now a turn tha
   if (g_set.hud_picture != 2 || !g_set.hud_guidance || closing || u->stage != AA_RUNNING) { began = 0; hudq_tour(0); return 0; }
   if (!began) began = now ? now : 1;
   u32 k = (now - began) / 7000;
-  if (k >= STOPS || session_restricted()) { LOG("[hud] the pictures of ours have been shown: %u of %u", k < STOPS ? k : STOPS, STOPS); g_set.hud_picture = 1; settings_save(); settings_taken++; began = 0; hudq_tour(0); return 0; }
+  if (k >= STOPS || !session_stands()) { LOG("[hud] the pictures of ours have been shown: %u of %u", k < STOPS ? k : STOPS, STOPS); g_set.hud_picture = 1; settings_save(); settings_taken++; began = 0; hudq_tour(0); return 0; }
   u->sign = stop[k].sign; u->exit = stop[k].exit; u->exit_angle = stop[k].angle; u->metres = stop[k].metres; u->seconds = stop[k].seconds; u->guiding = 1; u->again = 0;
   fmt(u->lanes, sizeof u->lanes, "%s", stop[k].lanes); fmt(u->distance, sizeof u->distance, "%s", stop[k].far); fmt(u->turn, sizeof u->turn, "Test %d/%d", (int)k + 1, STOPS);
   hudq_tour(stop[k].look);
@@ -510,13 +529,22 @@ static void leave(int badly)                           /* badly: not again befor
 /* over DIMManager's queue. 0: this run is over */
 static int over_the_queue(const hud_turn *t, int metres, int seconds, u32 now)
 {
-  static u32 since, marked;
-  static int started;
-  if (!started) { if (!hudq_open()) { leave(0); return 0; } started = 1; mark(1); marked = 1; }
+  static u32 since;
+  static int started, there;
+  if (!started) {
+    if (!there && !hudq_open()) { leave(0); return 0; }
+    there = 1;
+    if (!hudm_open()) {                                /* the messages are those of one DIMManager: another one is sent none */
+      if (!hudm_never()) return 1;                     /* a part of it is not in the memory yet */
+      LOG("[hud] so the head-up display stays as it is"); leave(0); return 0;
+    }
+    started = 1; mark(MARK_BEGUN); queue_mark = MARK_BEGUN;
+  }
   int r = hudq_round(t, metres, seconds, now);
-  if (r < 0) { LOGE("[hud] DIMManager takes no calls: nothing more is tried"); if (hudq_ours() && g_set.hud_song == 3) { g_set.hud_song = 2; settings_save(); settings_taken++; LOGE("[hud] words were in the place of the arrow: from now on they are in the line for words"); } if (hudq_ours() && g_set.hud_picture) { g_set.hud_picture = 0; settings_save(); settings_taken++; LOGE("[hud] our own pictures were there: from now on it is the car's arrow again"); } leave(1); return 0; }
+  if (r < 0) { queue_mark = 0; LOGE("[hud] DIMManager takes no calls: nothing more is tried"); if (hudq_ours() && g_set.hud_song == 3) { g_set.hud_song = 2; settings_save(); settings_taken++; LOGE("[hud] words were in the place of the arrow: from now on they are in the line for words"); } if (hudq_ours() && g_set.hud_picture) { g_set.hud_picture = 0; settings_save(); settings_taken++; LOGE("[hud] our own pictures were there: from now on it is the car's arrow again"); } leave(1); return 0; }
   if (r > 0 && !since) since = now ? now : 1;
-  if (marked && since && now - since > 8000) { mark(0); marked = 0; }      /* the arrow was there too, and all goes on */
+  if (queue_mark == MARK_BEGUN && since && now - since > CAREFUL && !closing) { queue_mark = ended_once ? MARK_TWICE : MARK_ONCE; mark(queue_mark); }      /* the arrow was there too, and all goes on */
+  if (queue_mark && since && now - since > PROVEN) { mark(MARK_NONE); queue_mark = ended_once = 0; }
   return 1;
 }
 
@@ -532,6 +560,7 @@ static DWORD hud_thread(void *unused)
     session_ui(&u);
     u32 minutes = driven(GetTickCount());
     if (!loaded) {
+      if (__atomic_load_n(&mending, __ATOMIC_ACQUIRE)) continue;
       if (!g_set.hud_guidance || u.stage != AA_RUNNING || !(u.guiding || (song(&u) && u.playing && !ihu30() && !g_set.hud_library) || (g_set.hud_picture == 2 && !ihu30() && !g_set.hud_library)) || i % 10) continue;
       int k = fitted();
       if (k != kind) { kind = k; LOG("[hud] the car says head-up display %d%s", k, k == 2 || k == 4 || k == 5 ? "" : ": it has none, and nothing is touched"); }
@@ -574,7 +603,8 @@ void hud_start(void)                                   /* only if the setting as
 
 void hud_end(void)                                     /* the app closes: what is shown is taken away. Without this the helper does it by itself after three seconds */
 {
-  if (hudq_shown()) { closing = 1; for (int i = 0; i < 15 && hudq_shown(); i++) Sleep(100); if (!hudq_shown()) mark(0); return; }
+  if (hudq_shown()) { closing = 1; for (int i = 0; i < 15 && hudq_shown(); i++) Sleep(100); if (!hudq_shown()) { mark(0); queue_mark = 0; } return; }
+  if (queue_mark) { closing = 1; mark(0); queue_mark = 0; return; }      /* nothing is shown just now, and this is no crash */
   if (!share || share->magic != HUD_MAGIC || __atomic_load_n(&state, __ATOMIC_ACQUIRE) != 1) return;
   closing = 1;                                         /* the thread tells the helper with its next round */
   for (int i = 0; i < 6 && share->shown; i++) Sleep(100);

@@ -26,6 +26,25 @@ static HANDLE turn_of_callers, seen, wake;
 static int deaf;                                       /* calls in a row that DIMManager did not take */
 static u32 calls, slowest, slow_now;
 
+/* A run of the app that ends between a call and its answer leaves DIMManager waiting, and nobody else can call it then, the car's own HMI neither: the driver
+ * display stands still. So a call that has been answered and is not taken back for two seconds is taken back here. The car's own take some ms */
+enum { LEFT_BEHIND = 2000 };
+static void release(volatile u32 *q)
+{
+  u32 began = GetTickCount(), n = q[AT_WRITTEN], first = q[AT_DATA];
+  for (;;) {
+    if (__atomic_load_n(&q[AT_SYNC], __ATOMIC_ACQUIRE) != 4 || q[AT_WRITTEN] != n || q[AT_DATA] != first) return;      /* none, or somebody's who is there */
+    if (GetTickCount() - began >= LEFT_BEHIND) break;
+    Sleep(5);
+  }
+  DWORD r = WaitForSingleObject(turn_of_callers, 2000);
+  if (r != 0 && r != 0x80 /* its last owner has died with it */) { LOGE("[hud] a call was left behind, and somebody keeps the queue: it is left as it is"); return; }
+  int still = q[AT_SYNC] == 4 && q[AT_WRITTEN] == n && q[AT_DATA] == first;
+  if (still) { __atomic_store_n(&q[AT_SYNC], 0, __ATOMIC_SEQ_CST); SetEvent(seen); }
+  ReleaseMutex(turn_of_callers);
+  if (still) LOGE("[hud] a call (%x) was left behind, and DIMManager waited for its end: it is told so now", first);
+}
+
 static HANDLE theirs(HANDLE h) { if (h && GetLastError() != 183 /* ERROR_ALREADY_EXISTS */) { CloseHandle(h); h = 0; } return h; }
 int hudq_open(void)
 {
@@ -40,6 +59,7 @@ int hudq_open(void)
   if (!q) { LOGE("[hud] DIMManager's queue cannot be read, error %u", GetLastError()); return 0; }
   LOG("[hud] DIMManager's queue: size %x, room %x, sync %u", q[0], q[1], q[AT_SYNC]);
   if (q[0] != QUEUE_SIZE || q[1] != QUEUE_SIZE - 16) { LOG("[hud] that is not the queue that is known: nothing is shown"); return 0; }
+  release(q);
   queue = q;
   return 1;
 }
@@ -215,6 +235,7 @@ static int drop(u32 upto) { u32 w[2] = { 0x000E000F, upto }; return call(w, 2); 
 
 /* ---- what is shown when ---- */
 static void left(wchar_t *w) { wsprintfW(w, L"%shud.shown", g_data); }
+int hudq_left(void) { wchar_t w[320]; left(w); return ihu_file_exists(w); }
 static void leave_word(int on)
 {
   wchar_t w[320];
@@ -364,7 +385,7 @@ int hudq_round(const hud_turn *t, int metres, int seconds, u32 now)
   if (!t->active) {
     if (!on) return 0;
     if (!clear() && ++tries < 25) return 0;
-    if (tries < 25) { leave_word(0); drop(number); }
+    if (tries < 25) { drop(number); leave_word(0); }      /* the word last: while it is there, the next run looks for a call that was left behind */
     if (laid_at) { laid_word(0, 0); laid_at = 0; }
     if (laid_words) { laid_word(1, 0); laid_words = 0; }
     rows_forget(); f.words = 0;
