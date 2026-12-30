@@ -106,7 +106,7 @@ Item {
     property int mapTouch: 0                        // 1: a test, the zoom is two buttons that send a pinch to the phone at once
     property int hudArrival: 1                      // 1: when the end of the route is reached, on it now and then
     property int hudClock: 0                        // 1: the time of day too, and how long one has driven
-    property int hudSong: 0                         // 1: the song on it too, 2: without a route its words
+    property int hudSong: 0                         // 1: the song on it too, 2: without a route its words, 3: these in the place of the arrow
     property int hudPicture: 0                      // its arrow: 0 the car's, 1 ours, 2 all of ours one after the other
     property int hudGuidance: 0                     // 1: the next turn on the windscreen's head-up display, in a car that has one
     property int carPosition: 0                     // 1: the phone is offered the position from the car's own GPS; not on an IHU 3.0
@@ -399,8 +399,9 @@ Item {
                 Flip { objectName: "hudArrival"; visible: plane.hudGuidance === 1 && plane.oldUnit === 0; width: parent.width; height: 84; name: "Arrival time"; hint: "Now and then, far from a turn"; now: plane.hudArrival; onPicked: plane.command(34, value) }
                 Card {
                     objectName: "hudSong"; visible: plane.hudGuidance === 1 && plane.oldUnit === 0; width: parent.width; height: 84
-                    Choice { width: parent.width; height: 84; name: "Song"; hint: plane.hudSong === 2 ? "Asks lrclib.net" : ""; values: [0, 1, 2]; texts: ["Off", "Title", "Lyrics"]; now: plane.hudSong; onPicked: plane.command(33, value) }
+                    Choice { width: parent.width; height: 84; name: "Song"; hint: plane.hudSong >= 2 ? "Asks lrclib.net" : ""; values: [0, 1, 2, 3]; texts: ["Off", "Title", "Lyrics", "At arrow"]; now: plane.hudSong; onPicked: plane.command(33, value) }
                 }
+                Text { objectName: "atArrow"; visible: plane.hudSong === 3 && plane.hudGuidance === 1 && plane.oldUnit === 0; x: 24; width: parent.width - 48; text: "At arrow: a test, only for a parked car"; color: plane.soft; font.pixelSize: 21 }
                 Flip { objectName: "hudClock"; visible: plane.hudGuidance === 1 && plane.oldUnit === 0; width: parent.width; height: 84; name: "Time and breaks"; hint: "After 2 hours also how long you have driven"; now: plane.hudClock; onPicked: plane.command(35, value) }
                 Card {
                     objectName: "hudPicture"; visible: plane.hudGuidance === 1 && plane.oldUnit === 0; width: parent.width; height: 80

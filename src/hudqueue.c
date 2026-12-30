@@ -16,6 +16,7 @@
 #include "hudqueue.h"
 #include "hudmem.h"
 #include "hudpic.h"
+#include "words.h"
 
 enum { AT_WRITTEN = 2, AT_READ, AT_SYNC, AT_DATA, QUEUE_SIZE = 0x10410 };      /* words of the queue. sync: 0 nobody calls, 1 a call is there, 2 it is being read, 4 it was carried out */
 enum { DRAWN = 3500, SETTLED = 400, DROP = 1000, AGAIN = 700 };       /* ms: until a picture is surely drawn, until the one before it is dropped, and until a frame is sent once more */
@@ -144,6 +145,7 @@ static u32 traffic(int metres, int seconds, u32 now)   /* 0 it flows, or not kno
 }
 enum { LOOK_TEST = 128 };
 static int tour;
+static u8 file[HUD_PICTURE_MOST];
 void hudq_tour(int what) { tour = what; }
 static int arms_of(const arrow *a)                     /* the roads that the lanes before it lead into, and the one to take. The phone tells of no others, so without lanes, or if they all go one way, none are drawn */
 {
@@ -168,7 +170,6 @@ static u32 look_of(int metres, int seconds, u32 now)   /* 1: no bar. 2 to 10: 0 
 }
 static void put_ours(const arrow *a, u32 picture, const hud_place *p)
 {
-  static u8 file[HUD_PICTURE_MOST];
   static int told;
   int w = (int)p->w, h = (int)p->h, parts = (int)(a->look & 31) - 2;
   if (w < 8 || h < 8 || w > 1024 || h > 1024 || p->size > sizeof file) { LOG("[hud] the car's picture is of an unknown kind, and stays"); ours_bad = 1; return; }
@@ -185,7 +186,7 @@ static void put_ours(const arrow *a, u32 picture, const hud_place *p)
   if (!r) { LOGE("[hud] our own picture cannot be put there: the car's arrow from now on"); ours_bad = 1; }
 }
 
-typedef struct { u32 picture; int hidden; wchar_t next[32], far[32], road[64], line[128]; } frame;      /* picture: its number, 0 none. hidden: it is named, for the frame to stay the same, and not shown on the windscreen */
+typedef struct { u32 picture; int hidden, words; wchar_t next[32], far[32], road[64], line[128]; } frame;      /* picture: its number, 0 none. hidden: it is named, for the frame to stay the same, and not shown on the windscreen words: it is a picture of words, and not for the driver display */
 static u32 *text(u32 *w, const wchar_t *s)
 {
   u32 n = (u32)ihu_wcslen(s);
@@ -202,7 +203,7 @@ static int show(const frame *f)
   memset(area, 0, sizeof area);
   w[0] = 0x000E0004; w[1] = w[2] = w[3] = 1; w[4] = 10; w[5] = 1; w += 6;
   for (u32 i = 0; i < 10; i++) {
-    w[i] = i + 1; w[16 + i] = kind[i] == 1 || f->picture ? kind[i] : 0; w[32 + i] = i > 2; w[48 + i] = 1; w[80 + i] = (u32)ihu_wcslen(words[i]);
+    w[i] = i + 1; w[16 + i] = kind[i] == 1 || (f->picture && !(f->words && i < 6)) ? kind[i] : 0; w[32 + i] = i > 2; w[48 + i] = 1; w[80 + i] = (u32)ihu_wcslen(words[i]);
   }
   w += 96;
   for (u32 i = 0; i < 16; i++) w = text(w, i < 10 ? words[i] : L"");
@@ -223,19 +224,117 @@ static void leave_word(int on)
   if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
 }
 /* Around each picture that is written there is a word on the disk, for three seconds: if the unit restarts just then, the next run leaves DIMManager's memory alone */
-static u32 laid_at, laid_last;
-static void laid_word(int on)
+static u32 laid_at, laid_last, laid_words;              /* laid_words: since when for words, which come one after the other; a word of its own, for eight seconds */
+static void laid_name(wchar_t *w, int words) { wsprintfW(w, words ? L"%shud.laidwords" : L"%shud.laid", g_data); }
+static void laid_word(int words, int on)
 {
   wchar_t w[320];
-  wsprintfW(w, L"%shud.laid", g_data);
+  laid_name(w, words);
   if (!on) { DeleteFileW(w); return; }
   HANDLE f = CreateFileW(w, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL | 0x80000000u, 0);      /* written through */
   if (f != INVALID_HANDLE_VALUE) { FlushFileBuffers(f); CloseHandle(f); }
 }
-static int laid_left(void) { wchar_t w[320]; wsprintfW(w, L"%shud.laid", g_data); return ihu_file_exists(w); }
+static int laid_left(int words) { wchar_t w[320]; laid_name(w, words); return ihu_file_exists(w); }
 static volatile int on;
 static u32 number;                                     /* of the last picture asked for. They only grow, also over a new start of the app */
 int hudq_shown(void) { return __atomic_load_n(&on, __ATOMIC_ACQUIRE); }
+
+/* ---- the words of a song in the place of the arrow ----
+ * An experiment. DIMManager is asked for an arrow straight on, which nobody sees: when it is drawn, a picture of two rows of words is written over it, and it is shown
+ * when these are sung. From asking to there it takes about 1.8 seconds, so the next rows are made while the last ones are on show, two pictures ahead, as many lines last hardly longer than that; what is gone too soon for that is
+ * left to `line`. One write for every two rows is a lot more than for the turns. */
+enum { READY = 3300, LINGER = 2000, AHEAD = 2, GIVE_UP = 6000, LETTERS = 24, FOOT = 30 };      /* ms: rows that end sooner are not begun; the last rows stay while the next, already sung, are nearly there */
+static const hud_screen *screens;
+static const wchar_t *screens_line;
+static int screens_n, screens_place;
+void hudq_screens(const hud_screen *all, int n, int place, const wchar_t *beside) { screens = n > 0 ? all : 0; screens_line = beside; screens_n = n; screens_place = place; }
+static struct { hud_screen s; int state; u32 at, seen_at; u32 shown, skip; int until, fails, left_over, n; struct { u32 id, number; int at, until; } ready[AHEAD]; } l;      /* the rows that are being made: 1 to be asked for, 2 being drawn. ready: n of them, in the order of the song and of their numbers. shown: whose picture is in the frame, until: when they end */
+static int rows_bad;
+static void rows_forget(void) { l.state = l.left_over = l.until = l.n = 0; l.shown = l.skip = 0; }
+
+static int rows_drawn(void)                            /* by the unit's Qt: 1 both are there, 0 not yet, -1 it cannot */
+{
+  int done = 1;
+  for (int r = 0; r < 2; r++) if (l.s.row[r][0]) {
+    int k = words_ask(WORDS_HUD + r, l.s.row[r], LETTERS, FOOT, WORDS_W);
+    if (k == WORDS_NEVER) return -1;
+    if (k != WORDS_DONE) done = 0;
+  }
+  return done;
+}
+static int rows_put(const hud_place *p)                /* 1: in place, 0: not these, -1: never again */
+{
+  static u32 made;
+  const char *of;
+  int w = (int)p->w, h = (int)p->h;
+  if (w < 60 || h < 40 || w > 1024 || h > 1024 || p->size > sizeof file) { LOG("[hud] the car's picture is of an unknown kind: no words there"); return -1; }
+  const u8 *shade[2] = { words_shade(WORDS_HUD, &of), l.s.row[1][0] ? words_shade(WORDS_HUD + 1, &of) : 0 };
+  u8 *room = ihu_alloc((u32)(w * h) * 4 + (u32)PNG_WORK(w, h));
+  if (!room) return 0;
+  u32 began = GetTickCount(), n = hud_words_picture(file, p->size, (u32 *)(void *)room, w, h, shade, WORDS_W, WORDS_H, room + w * h * 4);
+  ihu_free(room);
+  if (++made <= 10 || made % 25 == 0) LOG("[hud] words in the place of the arrow, picture %u: %dx%d, %u of %u bytes, made in %u ms", made, w, h, n, p->size, GetTickCount() - began);
+  if (!n) return 0;
+  int r = -1;
+  if (hold()) { if (!queue[AT_SYNC]) r = hudm_lay(number, p, file, n); ReleaseMutex(turn_of_callers); }
+  if (r > 0) ours = 1;
+  if (!r) LOGE("[hud] words cannot be put there: they are in the line for words from now on");
+  return r > 0 ? 1 : r ? 0 : -1;
+}
+static void rows_from(int k) { for (int i = k; i < l.n; i++) l.ready[i - k] = l.ready[i]; l.n -= k; }      /* those before k are done with */
+static int rows_round(frame *f, u32 now)               /* 1: words of ours are to be seen, 2: and they are new, 0: not */
+{
+  const hud_screen *is = 0, *next = 0, *same = 0, *then = 0;
+  int place = screens_place;
+  if (!screens || rows_bad) { l.state = l.n = 0; return 0; }
+  for (int i = 0; i < screens_n; i++) {
+    const hud_screen *s = screens + i;
+    int there = s->id == l.shown || s->id == l.skip;
+    for (int k = 0; k < l.n; k++) there |= s->id == l.ready[k].id;
+    if (place >= s->at && place < s->until) is = s;
+    if (!then && s->at > place) then = s;
+    if (!next && !there && s->until >= place + READY) next = s;
+    if (l.state && s->id == l.s.id) same = s;
+  }
+  /* what is not sung any more, or is another song's, or lies after what is to be made now: the song was put back */
+  while (l.n && (l.ready[0].id / 2048 != screens[0].id / 2048 || place >= l.ready[0].until)) { rows_from(1); l.left_over++; }
+  while (l.n && next && next->at < l.ready[l.n - 1].at) { l.n--; l.left_over++; }
+  if (l.state && (!same || place >= same->until || (same != is && next && next != same && next->at < same->at))) { l.state = 0; l.left_over++; }
+  if (l.left_over >= 6) { l.state = l.n = l.left_over = 0; f->picture = 0; f->words = 0; l.shown = 0; return 0; }      /* the pictures nobody saw are dropped with it, see there */
+  if (!l.state && next && l.n < AHEAD) { l.s = *next; l.state = 1; number++; }
+  if (l.state) {
+    int drawn = rows_drawn();
+    if (drawn < 0) { rows_bad = 1; l.state = l.n = 0; LOG("[hud] the unit cannot draw words: they are in the line for words"); return 0; }
+    if (l.state == 1) {
+      arrow a;
+      memset(&a, 0, sizeof a); a.symbol = 1;
+      if (draw(&a, number)) { l.state = 2; l.at = now; l.seen_at = 0; }
+    } else {
+      hud_place p = { 0, 0, 0, 0, 0 };
+      if (!hudm_open() || hudm_drawn(number, &p) != 1) l.seen_at = 0; else if (!l.seen_at) l.seen_at = now ? now : 1;
+      if (l.seen_at && now - l.seen_at >= SETTLED && drawn) {
+        if (!laid_words) laid_word(1, 1);
+        laid_last = laid_words = now ? now : 1;
+        int r = rows_put(&p);
+        l.state = 0;
+        if (r < 0) { rows_bad = 1; l.n = 0; return 0; }
+        if (r) { l.ready[l.n].id = l.s.id; l.ready[l.n].number = number; l.ready[l.n].at = l.s.at; l.ready[l.n++].until = l.s.until; l.fails = 0; } else { l.skip = l.s.id; l.left_over++; }
+      } else if (now - l.at > GIVE_UP) {
+        l.skip = l.s.id; l.state = 0; l.left_over++;
+        if (++l.fails >= 3) { rows_bad = 1; l.n = 0; LOG("[hud] the car's pictures for the words are not found: they are in the line for words"); return 0; }
+      }
+    }
+  }
+  for (int k = 0; k < l.n; k++) if (is && is->id == l.ready[k].id) {
+    f->picture = l.ready[k].number; f->words = 1; l.shown = is->id; l.until = is->until; l.left_over = 0;
+    rows_from(k + 1);
+    return 2;
+  }
+  if (!f->words || !f->picture) return 0;
+  if (is && is->id == l.shown) return 1;
+  if (place < l.until || place - l.until >= LINGER) return 0;
+  return is ? l.state && is->id == l.s.id : then && then->at - l.until < LINGER;      /* the next is nearly there, or nobody sings for a moment */
+}
 
 int hudq_round(const hud_turn *t, int metres, int seconds, u32 now)
 {
@@ -248,20 +347,27 @@ int hudq_round(const hud_turn *t, int metres, int seconds, u32 now)
   if (!number) {
     wchar_t w[320];
     number = 0xB3BB + now / 200;                       /* no two in 200 ms: higher than any that the app has used since the unit started */
-    if (laid_left()) {
-      laid_word(0);
+    if (laid_left(1)) {
+      laid_word(1, 0);
+      if (g_set.hud_song == 3) { g_set.hud_song = 2; settings_save(); settings_taken++; LOGE("[hud] the last run ended just after words were put into DIMManager in the place of the arrow: from now on they are in the line for words, until that is chosen anew"); }
+    }
+    if (laid_left(0)) {
+      laid_word(0, 0);
       if (g_set.hud_picture) { g_set.hud_picture = 0; settings_save(); settings_taken++; LOGE("[hud] the last run ended just after a picture of ours was put into DIMManager: from now on it is the car's arrow, until \"Ours\" is chosen anew"); }
     }
     left(w);
     if (ihu_file_exists(w)) { int r = clear(); LOG("[hud] what the last run left is taken away: %d", r); if (r) leave_word(0); }
   }
-  if (laid_at && now - laid_at >= 3000) { laid_word(0); laid_at = 0; }
+  if (laid_at && now - laid_at >= 3000) { laid_word(0, 0); laid_at = 0; }
+  if (laid_words && now - laid_words >= 8000) { laid_word(1, 0); laid_words = 0; }
   if (deaf >= 3) { on = 0; return -1; }
   if (!t->active) {
     if (!on) return 0;
     if (!clear() && ++tries < 25) return 0;
     if (tries < 25) { leave_word(0); drop(number); }
-    if (laid_at) { laid_word(0); laid_at = 0; }
+    if (laid_at) { laid_word(0, 0); laid_at = 0; }
+    if (laid_words) { laid_word(1, 0); laid_words = 0; }
+    rows_forget(); f.words = 0;
     LOG("[hud] on the displays: nothing of ours (%u calls, the slowest %u ms)", calls, slowest);
     on = waits = drops = tries = mere = 0; memset(&sent, 0, sizeof sent);
     return 0;
@@ -270,6 +376,10 @@ int hudq_round(const hud_turn *t, int metres, int seconds, u32 now)
   if (now - told_at >= 5000) { LOG("[hud] last 5 s: %u calls, the slowest %u ms; %u ms since a picture of ours", calls - told_calls, slow_now, laid_last ? now - laid_last : 0); told_at = now; told_calls = calls; slow_now = 0; }
   if (drops && now - switched >= DROP) { if (drop(dropto)) drops = 0; }
   int has = arrow_of(&a, t, metres), fresh = !on;
+  if (metres != -2 && (f.words || l.state || l.n)) {          /* a route: the words go at once, and all of their pictures */
+    if (f.words) f.picture = 0;
+    f.words = 0; rows_forget(); dropto = number; drops = 1; switched = now;
+  }
   if (has) a.look = look_of(!metres && a.symbol == 1 && !a.route ? -1 : metres, seconds, now);      /* 0 m straight on: not set off yet, and no bar */
   if (waits && !fresh) { u32 k = a.look; a.look = asked.look; if (memcmp(&a, &asked, sizeof a)) a.look = k; }      /* only the bar is another: when this one is there */
   if (fresh || memcmp(&a, &asked, sizeof a)) {
@@ -285,7 +395,7 @@ int hudq_round(const hud_turn *t, int metres, int seconds, u32 now)
     int seen_there = hudm_open() ? hudm_drawn(number, &p) : -1;
     if (seen_there != 1) seen_at = 0; else if (!seen_at) seen_at = now ? now : 1;
     if ((seen_at && now - seen_at >= SETTLED) || now - at >= DRAWN) {
-      if (seen_at && asked.look) { laid_word(1); laid_last = laid_at = now ? now : 1; put_ours(&asked, number, &p); }
+      if (seen_at && asked.look) { laid_word(0, 1); laid_last = laid_at = now ? now : 1; put_ours(&asked, number, &p); }
       waits = 3;
     }
   }
@@ -296,9 +406,18 @@ int hudq_round(const hud_turn *t, int metres, int seconds, u32 now)
   }
   if (!waits || !f.picture || f.hidden || fresh || mere) {     /* otherwise the last turn stays as it is, its words too */
     if (!has) f.hidden = 1;
-    if (metres == -2) { f.picture = 0; memset(f.next, 0, sizeof f.next); }      /* a song: no arrow on either display */
+    int rows = 0;
+    if (metres == -2) {                                /* a song: no arrow on either display */
+      u32 had = f.picture;
+      if (!f.words) f.picture = 0;
+      rows = fresh ? 0 : rows_round(&f, now);
+      if (rows == 2 || (had && !f.picture)) { dropto = f.picture ? f.picture - 1 : number - (l.state != 0); drops = 1; switched = now; }
+      f.hidden = !rows;
+      memset(f.next, 0, sizeof f.next);
+    }
     else memcpy(f.next, t->label[0] ? t->label : L"Next:", t->label[0] ? sizeof f.next : sizeof L"Next:");
     memcpy(f.far, t->far, sizeof f.far); memcpy(f.road, t->road, sizeof f.road); memcpy(f.line, t->line, sizeof f.line);
+    if (rows) memcpy(f.line, screens_line, sizeof f.line);      /* the title and who plays it */
   }
   if (fresh) f.picture = 0;
   if (!fresh && !memcmp(&f, &sent, sizeof f) && now - sent_at < (drops ? 200 : AGAIN)) return 1;
@@ -306,6 +425,6 @@ int hudq_round(const hud_turn *t, int metres, int seconds, u32 now)
   if (show(&f)) { on = 1; sent_at = now; memcpy(&sent, &f, sizeof f); }
   else if (fresh) memset(&asked, 0xFF, sizeof asked);
   u32 kind = !on ? 0 : f.picture && !f.hidden ? 2 : 1;
-  if (kind != said || calls < 3) { said = kind; LOG("[hud] on the displays: %s (%u calls, the slowest %u ms)", kind == 2 ? "the turn with its arrow" : kind ? "the turn in words" : "nothing yet", calls, slowest); }
+  if (kind != said || calls < 3) { said = kind; LOG("[hud] on the displays: %s (%u calls, the slowest %u ms)", kind == 2 ? f.words ? "words in the place of the arrow" : "the turn with its arrow" : kind ? "the turn in words" : "nothing yet", calls, slowest); }
   return on;
 }

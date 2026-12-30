@@ -177,12 +177,58 @@ static int part_of(const wchar_t *s, int room, int want, wchar_t *to, int cap)  
     while (s[n] && w + broad(s[n]) <= room) {
       if (n && s[n] == ' ') { if (s[n + 1] == '/' && s[n + 2] == ' ') slash = n; else if (w * 3 >= room) space = n; }
       w += broad(s[n++]);
+      if (s[n - 1] == '-' && w * 3 >= room) space = n;      /* behind a hyphen too */
     }
     if (s[n] && s[n] != ' ') n = slash ? slash : space ? space : n ? n : 1;
     else if (s[n] && slash && !(s[n + 1] == '/' && s[n + 2] == ' ')) n = slash;      /* rather a whole thing than half of the next */
+    if (n > 1 && (s[n] & 0xFC00) == 0xDC00 && (s[n - 1] & 0xFC00) == 0xD800) n--;      /* not through the middle of a sign */
     if (count++ == want) { int o = 0; for (; o < n && o < cap - 1; o++) to[o] = s[o]; to[o] = 0; }
     s += n;
   }
+}
+
+/* hud_song = 3: the words of the song two rows at a time, for the place of the arrow. All of a song's at once, as each has to be made before it is sung */
+enum { SCREENS = 1200, SHORT = 3500 };                 /* SHORT: ms. A row that is there for less than that comes together with the next one */
+static hud_screen *screen;
+static wchar_t beside[128];                            /* what is in the line for words while the words of the song are at the arrow: the title and who plays it, and the time of day if that is wanted */
+static int screens;
+static u32 screens_of, screens_new;                    /* the song they are of, and the one whose lines come in */
+static void narrow(char *to, const wchar_t *s)         /* at most ROOM wide: that fits a row */
+{
+  int o = 0;
+  while (*s && o < 48) {
+    u32 c = (u16)*s++;
+    if (c >= 0xD800 && c < 0xDC00 && (*s & 0xFC00) == 0xDC00) c = 0x10000 + ((c - 0xD800) << 10) + ((u16)*s++ - 0xDC00);
+    if (c < 0x80) to[o++] = (char)c;
+    else if (c < 0x800) { to[o++] = (char)(0xC0 | c >> 6); to[o++] = (char)(0x80 | (c & 63)); }
+    else if (c < 0x10000) { to[o++] = (char)(0xE0 | c >> 12); to[o++] = (char)(0x80 | (c >> 6 & 63)); to[o++] = (char)(0x80 | (c & 63)); }
+    else { to[o++] = (char)(0xF0 | c >> 18); to[o++] = (char)(0x80 | (c >> 12 & 63)); to[o++] = (char)(0x80 | (c >> 6 & 63)); to[o++] = (char)(0x80 | (c & 63)); }
+  }
+  to[o] = 0;
+}
+static void take_line(int at, int lasts, const char *s)
+{
+  static wchar_t body[256], row[20];
+  if (screens_of != screens_new) { screens_of = screens_new; screens = 0; }
+  wide(body, 256, s);
+  int rows = part_of(body, ROOM, 0, row, 20), n = (rows + 1) / 2;
+  hud_screen *last = screens ? screen + screens - 1 : 0;
+  if (rows == 1 && last && !last->row[1][0] && last->until == at && last->until - last->at < SHORT) { narrow(last->row[1], row); last->until = at + lasts; return; }
+  for (int i = 0; i < n && screens < SCREENS; i++) {
+    hud_screen *to = screen + screens++;
+    memset(to, 0, sizeof *to);
+    to->id = screens_of * 2048 + (u32)screens; to->at = at + lasts * i / n; to->until = at + lasts * (i + 1) / n;
+    for (int r = 0; r < 2 && 2 * i + r < rows; r++) { part_of(body, ROOM, 2 * i + r, row, 20); narrow(to->row[r], row); }
+  }
+}
+static void tell_screens(const ui_state *u, int alone)
+{
+  hudq_screens(0, 0, 0, beside);
+  if (!alone || g_set.hud_song != 3 || !u->playing || session_restricted()) return;      /* while the car drives they are in the line for words */
+  if (!screen && !(screen = ihu_alloc(SCREENS * sizeof *screen))) return;
+  if (!lyrics_all(u, &screens_new, take_line)) return;
+  if (screens_of != screens_new) { screens_of = screens_new; screens = 0; }      /* a song without any */
+  hudq_screens(screen, screens, u->place + LYRICS_EARLY, beside);
 }
 
 /* How long one has driven. The car says only whether it drives; ten minutes without it are a rest */
@@ -199,9 +245,9 @@ static int words(hud_turn *t, const ui_state *u, u32 minutes, u32 now)      /* 1
 {
   enum { TURN, END, SONG, CLOCK, KINDS };
   static char was[170], s[400];
-  static wchar_t body[KINDS][256], road[256], part[128];
+  static wchar_t body[KINDS][256], road[256], part[128], sung[256];
   static u32 played, since;
-  static int at, news;                                 /* news: the song is there because its title is new, also nearer to the turn */
+  static int at, news, guided;                                 /* news: the song is there because its title is new, also nearer to the turn */
   int route = t->active, far = route && quiet(u), there[KINDS] = { route, 0, 0, 0 }, fresh = 0;
   char left[40] = "";
   memset(body, 0, sizeof body);
@@ -233,20 +279,22 @@ static int words(hud_turn *t, const ui_state *u, u32 minutes, u32 now)      /* 1
     if (minutes >= 120) fmt(s + o, (int)sizeof s - o, " / %u h %u min / without a break", minutes / 60, minutes % 60);
     wide(body[CLOCK], 256, s); there[CLOCK] = 1;
   }
-  if (!route && !there[SONG]) { at = TURN; return 0; }
-  int into, lasts;
-  if (!route && g_set.hud_song == 2 && u->playing && lyrics_line(u, s, sizeof s, &into, &lasts)) {      /* what is sung, in parts that share the line's time */
+  if (!route && !there[SONG]) { at = TURN; guided = 0; return 0; }
+  int into, lasts, words_there = 0;
+  if (!route && g_set.hud_song >= 2 && u->playing && lyrics_line(u, s, sizeof s, &into, &lasts)) {      /* what is sung, in parts that share the line's time */
     enum { LEAST = 1000, MOST = 4000 };                /* for one part: to be read, and not to wait with the next */
-    wide(body[SONG], 256, s);
-    int parts = part_of(body[SONG], ROOM, 0, part, 128), ms = parts ? lasts / parts : 0, k = into / (ms < LEAST ? LEAST : ms > MOST ? MOST : ms);
+    wide(sung, 256, s);
+    int parts = part_of(sung, ROOM, 0, part, 128), ms = parts ? lasts / parts : 0, k = into / (ms < LEAST ? LEAST : ms > MOST ? MOST : ms);
     if (parts) {
-      part_of(body[SONG], ROOM, k < parts ? k : parts - 1, part, 128);
+      part_of(sung, ROOM, k < parts ? k : parts - 1, part, 128);
       memset(t->line, 0, sizeof t->line);
       for (int i = 0; part[i] && i < 127; i++) t->line[i] = part[i];
-      at = SONG; since = now; news = 0; t->active = 1;
-      return 1;
+      if (g_set.hud_song == 2) { at = SONG; since = now; news = 0; t->active = 1; return 1; }
+      words_there = 1;                                 /* and the title goes on below, for beside them */
     }
   }
+  if (route && !guided) { at = TURN; since = now; news = 0; }      /* a route begins: first its turn, whatever was there */
+  guided = route;
   if (fresh && there[SONG]) { at = SONG; since = now; news = 1; }
   if (at != SONG || now - since >= 6000) news = 0;
   if (at == TURN && memcmp(road, body[TURN], sizeof road)) { memcpy(road, body[TURN], sizeof road); since = now; }
@@ -262,8 +310,9 @@ static int words(hud_turn *t, const ui_state *u, u32 minutes, u32 now)      /* 1
     do at = (at + 1) % KINDS; while (!there[at]);
     since = now;
   }
-  memset(t->line, 0, sizeof t->line);
-  for (int i = 0; part[i] && i < 127; i++) t->line[i] = part[i];
+  memset(beside, 0, sizeof beside);
+  for (int i = 0; part[i] && i < 127; i++) beside[i] = part[i];
+  if (!words_there) memcpy(t->line, beside, sizeof t->line);
   if (route) return 0;
   t->active = 1;
   return 1;
@@ -465,7 +514,7 @@ static int over_the_queue(const hud_turn *t, int metres, int seconds, u32 now)
   static int started;
   if (!started) { if (!hudq_open()) { leave(0); return 0; } started = 1; mark(1); marked = 1; }
   int r = hudq_round(t, metres, seconds, now);
-  if (r < 0) { LOGE("[hud] DIMManager takes no calls: nothing more is tried"); if (hudq_ours() && g_set.hud_picture) { g_set.hud_picture = 0; settings_save(); settings_taken++; LOGE("[hud] our own pictures were there: from now on it is the car's arrow again"); } leave(1); return 0; }
+  if (r < 0) { LOGE("[hud] DIMManager takes no calls: nothing more is tried"); if (hudq_ours() && g_set.hud_song == 3) { g_set.hud_song = 2; settings_save(); settings_taken++; LOGE("[hud] words were in the place of the arrow: from now on they are in the line for words"); } if (hudq_ours() && g_set.hud_picture) { g_set.hud_picture = 0; settings_save(); settings_taken++; LOGE("[hud] our own pictures were there: from now on it is the car's arrow again"); } leave(1); return 0; }
   if (r > 0 && !since) since = now ? now : 1;
   if (marked && since && now - since > 8000) { mark(0); marked = 0; }      /* the arrow was there too, and all goes on */
   return 1;
@@ -495,7 +544,7 @@ static DWORD hud_thread(void *unused)
     over_a_pause(&u, now);
     int test = by_queue && touring(&u, now), alone = 0;
     turn_of(&t, &u);
-    if (by_queue) { if (!test) alone = words(&t, &u, minutes, now); if (!over_the_queue(&t, alone ? -2 : u.metres, u.seconds, now)) return 0; continue; }
+    if (by_queue) { if (!test) alone = words(&t, &u, minutes, now); tell_screens(&u, alone); if (!over_the_queue(&t, alone ? -2 : u.metres, u.seconds, now)) return 0; continue; }
     tell(&t);
     tell_picture();
     u32 s = share->state;

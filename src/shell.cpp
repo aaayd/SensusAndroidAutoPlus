@@ -199,7 +199,7 @@ public:
     case 29: g_set.hud_guidance = v != 0; hud_dare(); hud_start(); break;      /* the head-up display; chosen anew, a try that ended badly is forgotten */
     case 35: g_set.hud_clock = v != 0; break;
     case 34: g_set.hud_arrival = v != 0; break;
-    case 33: if (v < 0 || v > 2) return; g_set.hud_song = v; hud_start(); break;      /* the song on the head-up display */
+    case 33: if (v < 0 || v > 3) return; g_set.hud_song = v; hud_start(); break;      /* the song on the head-up display */
     case 32: if (v < 0 || v > 2) return; g_set.hud_picture = v; break;      /* whose arrow is on the head-up display, from the next one on */
     case 30: if (v < 60 || v > 170) return; g_set.live_dpi = 140 * v / 100; break;      /* the live map's zoom in percent, 84 to 238 dpi: Google Maps goes by the size in dp; at the next connection */
     case 31: session_map_pinch(v > 0); return;         /* the test with live_map_touch */

@@ -861,6 +861,7 @@ class Fdb:                                               # DIMManager's end of i
     names = {"UI_FUNCDB_SERVER_FUNCWAIT_14": 0, "EVHANDLER_EVNAME_DIMMANAGER.EXE": 0}
 
     # its memory, as src/hudmem.c looks at it: the program (a sum over zeros is patched into nothing: `code` is what is read there), and the table of the drawn pictures
+    draws = 500                                          # ms until a picture is there
     memory, code, keeper, files, writes, moved, lossy, missing = False, b"", 0x300000, {}, [], False, False, {}
     def png(kind, number, w, h, size):
         im = Image.new("RGBA", (w, h), (0, 0, 0, 0)); im.paste((255, 255, 255, 255), (4, 4, w - 4, h - 4)); b = io.BytesIO(); im.save(b, "PNG"); b = b.getvalue()
@@ -906,7 +907,7 @@ class Fdb:                                               # DIMManager's end of i
         Fdb.calls.append((int(now), w[0] & 0xFFFF))
         if w[0] == 0x000E000D:
             assert len(w) == 363 and all(w[i] for i in (1, 84, 150, 213, 259)) and w[69] == 0xFFFFFFFF and w[86] == 6
-            Fdb.slots.setdefault(w[68], dict(at=now + 500, symbol=w[70], route=w[72], left=w[74], direction=w[76], lanes=w[292], open=w[297:297 + w[292]], take=w[313:313 + w[292]], best=w[329:329 + w[292]], back=w[345])); assert w[67] == 1
+            Fdb.slots.setdefault(w[68], dict(at=now + Fdb.draws, symbol=w[70], route=w[72], left=w[74], direction=w[76], lanes=w[292], open=w[297:297 + w[292]], take=w[313:313 + w[292]], best=w[329:329 + w[292]], back=w[345])); assert w[67] == 1
         elif w[0] == 0x000E000F:
             assert len(w) == 2
             for k in [k for k in Fdb.slots if k <= w[1]]: del Fdb.slots[k]
@@ -919,8 +920,8 @@ class Fdb:                                               # DIMManager's end of i
             assert w[4] == 10 and w[6:16] == tuple(range(1, 11))
             keyed = w[o + 1] != 0xFFFFFFFF
             if keyed and (w[o] not in Fdb.slots or Fdb.slots[w[o]]["at"] > now): Fdb.flashes.append("a picture that is not there"); return
-            assert (w[25] == 0x21) == keyed
-            Fdb.shown = dict(picture=w[o] if keyed else 0, glyph=Fdb.slots[w[o]] if keyed and w[o + 3] == 0 else None, next=names[0], far=names[1], road=names[2], line=names[7])
+            words = keyed and w[25] == 0; assert (w[25:28], w[30:32]) == (((0, 0, 0) if words or not keyed else (0x21, 0x26, 0x27)), ((0x2A, 0x2C) if keyed else (0, 0))), w[22:32]      # a picture of words is not for the driver display
+            Fdb.shown = dict(picture=w[o] if keyed else 0, glyph=Fdb.slots[w[o]] if keyed and w[o + 3] == 0 else None, next=names[0], far=names[1], road=names[2], line=names[7], words=words)
         else: assert 0, hex(w[0])
 
 
@@ -3266,6 +3267,51 @@ def story_177():
     Words.cut = 40; say("\u6b4c & A?", "Cut"); play(0, 30); check("half an answer is none", "not whole" in the_log() and not any(l == "again" for _, l in play(20, 3))); Words.cut = 0
     Words.need = True; say("\u6b4c & A?", "Asked"); x = play(0, 32); play(0, 32); check("a unit that wants the address registered", "https://lrclib.net:443/" in Air.urls and Words.asked[-1][1]["artist_name"] == "Asked", Air.urls)
     log = the_log(); check("neither titles nor words in the log", not any(w in log for w in ("first", "again", "Tune", "Unknown", "\u6b4c")) and "[lyrics] 5 lines" in log or "[lyrics] 6 lines" in log, [l for l in log.splitlines() if "[lyrics]" in l]); emit("command(int,int)", 33, 0); play(0, 5); check("switched off", not Fdb.shown); unplug(); advance(3000); check("nothing flashed", not Fdb.flashes and not Fdb.wrong, Fdb.flashes)
+
+
+def story_178():
+    """the words of a song in the place of the arrow: an experiment"""
+    import json, subprocess
+    os.makedirs(DATA, exist_ok=True); exe = shutil.which("openssl") or os.path.join(os.path.dirname(os.path.dirname(shutil.which("git"))), "usr", "bin", "openssl.exe")
+    subprocess.check_call([exe, "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-keyout", "words.key", "-out", "words.pem", "-subj", "/CN=words", "-addext", "subjectAltName=DNS:lrclib.net", "-not_before", "20260101000000Z", "-not_after", "20300101000000Z"], cwd=DATA, env=dict(os.environ, MSYS_NO_PATHCONV="1"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    os.makedirs(real(APP), exist_ok=True); roots = os.path.join(real(APP), "lyrics-roots.pem"); shutil.copy(os.path.join(HERE, "assets", "lyrics-roots.pem"), roots); open(roots, "a").write(open(os.path.join(DATA, "words.pem")).read())
+    LONG = "\u591c\u306e\u8857\u3092\u6b69\u3044\u3066\u3044\u308b\u3068\u541b\u306e\u58f0"; QUICK = ["quick words %d, too many" % k for k in range(8)]
+    lrc = "[00:08.00]one\n[00:12.00]%s\n[00:17.00]two\n[00:19.00]three\n[00:22.00]\n[00:28.00]four\n[00:33.00]five\n[00:38.00]\n" % LONG + "".join("[00:%05.2f]%s\n" % (40 + k * .7, q) for k, q in enumerate(QUICK)) + "[00:46.00]last\n"
+    Words.here, Words.answer = True, lambda path, q: (200, json.dumps(dict(id=1, trackName="x", duration=200.0, syncedLyrics=lrc))); memory_on(); p = queue_on()
+    def say(title): p.message(10, 0x8003, pb((1, title), (2, "Band"), (6, 200)))
+    def play(frm, seconds, on=True):                       # at which place, the words of the picture on show ("": none of ours), the line
+        got = []
+        for s in range(frm, frm + seconds):
+            p.message(10, 0x8001, pb((1, 2 if on else 3), (2, "App"), (3, s)))
+            for k in range(5):
+                advance(200); f = Fdb.shown
+                if f and f["words"] and f["picture"] not in drawn: drawn[f["picture"]] = [t for t, _ in Ink.drawn]
+                assert not (f and f["words"] and f["glyph"]) or hud_file().size == (194, 83)
+                got.append((s + k / 5, f["picture"] if f and f["glyph"] and f["words"] else 0, f and f["line"]))
+        return got
+    drawn = {}; emit("command(int,int)", 33, 3); check("kept", "hud_song = 3" in open(os.path.join(DATA, "settings.txt")).read()); say("Tune"); x = play(0, 39)
+    texts = [t for t, _ in Ink.drawn]; check("the unit draws the rows, a long line in two, two short lines together", texts[:7] == ["one", LONG[:8], LONG[8:], "two", "three", "four", "five"], ascii(texts))
+    runs = []
+    for t, n, l in x:
+        if not runs or runs[-1][0] != n: runs.append([n, t, t])
+        runs[-1][2] = t
+    seen = [r for r in runs if r[0]]; check("five pictures, one after the other", len(seen) == 5, runs); check("each when it is sung", len(seen) == 5 and all(abs(r[1] - at) <= .8 and abs(r[2] - end) <= .9 for r, (at, end) in zip(seen, ((8, 12), (12, 17), (17, 22), (28, 33), (33, 38)))), runs)
+    check("beside it the title and who plays it", {l for _, n, l in x if n} == {"\u266a Tune / Band"}, ascii({l for _, n, l in x if n})); check("before, between and after them the title there", all(any(l and "Tune" in l for t, n, l in x if a < t < b and not n) for a, b in ((3, 7), (23, 27))), ascii([l for t, n, l in x if 23 < t < 27]))
+    pics = [bytes(Fdb.files[a]) for a, n in Fdb.writes if a in Fdb.files]; check("no more is written than that", len(seen) <= len(Fdb.writes) <= len(seen) + 2, len(Fdb.writes))
+    x = play(39, 12); check("lines that are gone too soon for a picture are in the line for words", any((l or "").startswith("quick") for _, _, l in x), ascii(x)); check("and then again at the arrow", any(n for t, n, _ in x if t > 47), ascii(x[-20:]))
+    x = play(10, 6); late = [t for t, n, _ in x if n]; check("the song is put back: the line's words first, then the picture", late and "Tune" not in x[1][2] and late[-1] > 15, ascii(x)); check("few pictures lie about", len(Fdb.slots) <= 8, sorted(Fdb.slots))
+    x = play(16, 1, False) + play(16, 1, False); check("paused: no words of the song", not any(n for _, n, _ in x[2:]), ascii(x)); play(16, 3); x = play(19, 2); check("it goes on: there again", x[-1][1], ascii(x))
+    p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8006, pb((1, pb((1, pb((1, 8))), (2, pb((1, "Road"))))))); p.message(9, 0x8007, pb((1, pb((1, pb((1, 200), (2, "200"), (3, 1))), (2, 20))))); advance(400); check("a route: its words at once, and none of the song", Fdb.shown["line"] == "200 m Road" and not Fdb.shown["picture"], ascii(Fdb.shown))
+    advance(3500); check("then the car's arrow, on both displays", Fdb.shown["glyph"] and not Fdb.shown["words"] and len(Fdb.slots) == 1, ascii((Fdb.shown, sorted(Fdb.slots)))); p.message(9, 0x8003, pb((1, 2))); play(3, 4); x = play(7, 4); check("the end of the route: the song again", any(n for _, n, _ in x), ascii(x))
+    tell_car(2, 3, 1, who=Car.hu); x = play(29, 6); check("the car drives: in the line for words", not any(n for _, n, _ in x[1:]) and {"four", "five"} <= {l for _, _, l in x}, ascii(x)); tell_car(2, 1, 0, who=Car.hu); x = play(8, 7); check("  and it stands: at the arrow", any(n for _, n, _ in x), ascii(x))
+    say("A rather long title of a song"); play(0, 8); x = play(8, 15); check("a long title in parts, while the words are there", len({l for _, n, l in x if n}) >= 3 and all(l.startswith("\u266a") and len(l) <= 16 for _, n, l in x if n), ascii({l for _, n, l in x if n})); say("Tune"); play(0, 8); play(8, 5)
+    Fdb.draws = 900; lrc = "[00:06.00]a first line to begin\n[00:10.00]and a second one here\n[00:14.00]and then a third one\n" + "".join("[00:%05.2f]%s\n" % (18 + 3.8 * k, "%d aaa bbb-ccc-ddd eee-fff-ggg hhh iii" % k) for k in range(6)) + "[00:40.80]\n"; n = len(Ink.drawn)
+    say("Fast"); play(0, 7); x = play(7, 33); lost = [(t, l) for t, k, l in x if t < 40 and not k]; check("one after the other every 1.9 s, as in a song of the car's: all of them at the arrow", not lost, ascii(lost)); check("  never more than a few at once", len(Fdb.slots) <= 5, sorted(Fdb.slots))
+    late = [t for (t, k, _), (_, b, _) in zip(x[1:], x) if k != b and t > 18.5]; check("  and in time", len(late) == 11 and all(abs(t - (18 + 1.9 * (i + 1))) < .9 for i, t in enumerate(late)), late); check("  rows end behind a hyphen", any(t.endswith("-") for t, _ in Ink.drawn[n:]) and max(len(t) for t, _ in Ink.drawn[n:]) <= 16, [t for t, _ in Ink.drawn[n:]]); Fdb.draws = 500
+    say("Tune"); play(0, 8); play(8, 5)
+    check("a mark on the disk while words come", os.path.exists(os.path.join(DATA, "hud.laidwords"))); play(11, 1, False); advance(12000); check("and none, nor anything on the displays, after them", not os.path.exists(os.path.join(DATA, "hud.laidwords")) and not Fdb.shown and not Fdb.slots, (Fdb.shown, sorted(Fdb.slots)))
+    Fdb.writes = []; Fdb.lossy = True; x = play(5, 14); check("a picture that is not kept: the line for words from then on", "words cannot be put there" in the_log() and any(l == "one" for _, _, l in x) and not any(n for _, n, _ in x), ascii(x)); Fdb.lossy = False
+    log = the_log(); check("no words in the log", not any(w in log for w in ("three", "Tune", "last\n", LONG[:4])), [l for l in log.splitlines() if "[hud] words" in l]); check("nothing flashed", not Fdb.flashes and not Fdb.wrong, Fdb.flashes); unplug(); advance(2500)
 
 
 def story_168():

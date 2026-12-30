@@ -59,3 +59,30 @@ u32 hud_arrow_picture(u8 *out, u32 cap, u32 *px, u8 *map, int w, int h, int kind
   }
   return 0;
 }
+
+u32 hud_words_picture(u8 *out, u32 cap, u32 *px, int w, int h, const u8 *const row[2], int rw, int rh, u8 *work)
+{
+  int rows = row[1] ? 2 : 1, from[2] = { 0, 0 }, wide[2] = { 0, 0 }, any = 0;
+  if (h < rows * rh) return 0;
+  for (int r = 0; r < rows; r++) {                     /* where there is ink */
+    int a = rw, b = 0;
+    for (int y = 0; y < rh; y++) for (int x = 0; x < rw; x++) if (row[r][y * rw + x] > 24) { if (x < a) a = x; if (x >= b) b = x + 1; }
+    if (b > a) { from[r] = a; wide[r] = b - a; any = 1; }
+  }
+  if (!any) return 0;
+  for (int steps = 7; steps; steps = steps == 7 ? 3 : steps - 1) {      /* fewer shades at the edges make a smaller file */
+    memset(px, 0, (size_t)w * (size_t)h * 4);
+    for (int r = 0; r < rows; r++) {
+      int shown = wide[r] < w ? wide[r] : w, left = (w - shown) / 2, top = (h - rows * rh) / 2 + r * rh;
+      for (int y = 0; y < rh; y++) for (int x = 0; x < shown; x++) {
+        int a = x * wide[r] / shown, b = (x + 1) * wide[r] / shown, sum = 0;
+        for (int k = a; k < b; k++) sum += row[r][y * rw + from[r] + k];
+        u32 v = (u32)(((sum / (b - a)) * steps + 127) / 255 * 255 / steps);
+        if (v) px[(top + y) * w + left + x] = v << 24 | 0xFFFFFF;
+      }
+    }
+    u32 n = png_write_letters(out, cap, px, w, h, work);
+    if (n) return n;
+  }
+  return 0;
+}

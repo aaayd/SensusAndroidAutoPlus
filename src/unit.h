@@ -82,7 +82,7 @@ typedef struct {
   int live_touch;                                      /* 1: a test. The phone is told that the driver display takes fingers, and Map zoom on the settings page sends a pinch. settings.txt only */
   int hud_library;                                     /* 1: the head-up display of an IHU 3.2 by the library inside DIMManager (hud/helper.c), as on a 3.0, and not over its queue (hudqueue.c). settings.txt only */
   int hud_arrival;                                     /* 1: when the end is reached, now and then on the head-up display, far from a turn. On as it comes */
-  int hud_song;                                        /* 1: the song on the head-up display of an IHU 3.2: without a route all the time, on a route now and then, far from a turn. 2: without a route its words as well, line by line; for them the title and the artist go to lrclib.net */
+  int hud_song;                                        /* 1: the song on the head-up display of an IHU 3.2: without a route all the time, on a route now and then, far from a turn. 2: without a route its words as well, line by line; for them the title and the artist go to lrclib.net. 3: these words in the place of the arrow, as pictures of ours, two rows at a time (hudqueue.c): an experiment, for a parked car */
   int hud_picture;                                     /* On an IHU 3.2: 1 our own picture in the place of the car's arrow, with how far it is (hudmem.c), 2 a tour of all of them, for a parked car, after which it is 1. With hud_library, 1: a test, with hud_guidance. A picture of ours is on the head-up display in the place of the car's arrow (hudpic.c). Only parked: it shows no turn. settings.txt only */
   int hud_clock;                                       /* 1: now and then the time of day on the head-up display, and after two hours how long one has driven without a break */
 } settings;
@@ -168,6 +168,8 @@ enum { ID_GOOD = 1, ID_UNUSABLE, ID_MISSING };         /* 0: not looked yet */
 typedef struct { int to_end /* seconds to the end of the route, 0: not known */, metres /* to the next turn, -1: not known */, seconds /* the same in time, 0: not known */, stage, video_bad, connected, projecting, stock_app, identity, sign, guiding, again, playing, exit, exit_angle, place /* in the song, in ms */, length /* of the song, in seconds, 0: not known */;      /* exit: of the roundabout, 0: none. again: the phone guides again after a pause, and has not named a turn yet. exit_angle: the angle its exit is drawn at, 1..360, the phone's; 0: it gave none, and then no exit is named or drawn */
                  char head[80], detail[260], turn[170], distance[60], arrival[24], left[24] /* how far it is to the end: "5.7 km" */, title[170], artist[170], album[170], phone[120], lanes[64]; } ui_state;
 void session_ui(ui_state *u);
+enum { LYRICS_EARLY = 400 };                           /* ms: until the display has a line it takes a moment */
+int lyrics_all(const ui_state *u, u32 *which, void (*line)(int at, int lasts, const char *text));      /* every line of it, once for each song: see there */
 int lyrics_line(const ui_state *u, char *to, int cap, int *into, int *lasts);      /* lyrics.c: the line of the song that is sung just now, and since when and for how long, in ms. 0: none. From one thread only */
 void random_bytes(u8 *out, u32 n);
 void ui_minutes(char *to, int cap, int seconds);       /* "13 min", "1 h 5 min", rounded up */

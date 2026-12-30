@@ -19,6 +19,7 @@ static lock lk;
 static song wanted, had;                               /* had: the one that `now` is for */
 static u32 wanted_at, asked_for;                       /* since when it is that one; and when it was last of use to anybody */
 static sheet *now_sheet, *next_sheet;
+static u32 sheets;                                     /* how many there were: another number, another song's */
 static volatile int state;                             /* 0: no thread yet, 1: it runs, 2: there will be none */
 
 static int same_song(const song *a, const song *b) { return str_eq(a->title, b->title) && str_eq(a->artist, b->artist) && a->length == b->length; }
@@ -325,15 +326,15 @@ static DWORD lyrics_thread(void *unused)
     if (!n) next_sheet->n = 0;
     sheet *was = now_sheet;
     now_sheet = next_sheet; next_sheet = was;
-    had = s;
+    had = s; sheets++;
     lock_out(&lk);
   }
 }
 
+enum { LONGEST = 10000 };                              /* what stands for longer is music without words */
 /* The line that is sung. 1: `to` has it; into: for how long it has been, lasts: for how long it is there, in ms. 0: there is none just now */
 int lyrics_line(const ui_state *u, char *to, int cap, int *into, int *lasts)
 {
-  enum { EARLY = 400, LONGEST = 10000 };               /* until the display has a line it takes a moment; and what stands for longer is music without words */
   static song s;
   int found = 0;
   if (state == 2 || !u->title[0] || !u->artist[0]) return 0;
@@ -349,7 +350,7 @@ int lyrics_line(const ui_state *u, char *to, int cap, int *into, int *lasts)
   asked_for = GetTickCount();
   if (!same_song(&s, &wanted)) { wanted = s; wanted_at = asked_for; }
   if (same_song(&s, &had)) {
-    int k = now_sheet->n - 1, at = u->place + EARLY;
+    int k = now_sheet->n - 1, at = u->place + LYRICS_EARLY;
     while (k >= 0 && now_sheet->line[k].at > at) k--;
     if (k >= 0) {
       const char *t = now_sheet->text + now_sheet->line[k].text;
@@ -361,4 +362,23 @@ int lyrics_line(const ui_state *u, char *to, int cap, int *into, int *lasts)
   }
   lock_out(&lk);
   return found;
+}
+
+/* All lines of the song that lyrics_line was asked for last, if they are there and *which is not theirs yet: each goes to `line`, with when it begins and for how long
+ * it is there. 1: they are there */
+int lyrics_all(const ui_state *u, u32 *which, void (*line)(int at, int lasts, const char *text))
+{
+  if (state != 1) return 0;
+  lock_in(&lk);
+  int there = same_song(&wanted, &had) && str_eq(had.title, u->title) && had.length == u->length;
+  if (there && *which != sheets) {
+    *which = sheets;
+    for (int k = 0; k < now_sheet->n; k++) {
+      int at = now_sheet->line[k].at, lasts = k + 1 < now_sheet->n ? now_sheet->line[k + 1].at - at : LONGEST;
+      const char *t = now_sheet->text + now_sheet->line[k].text;
+      if (t[0] && lasts > 0) line(at, lasts > LONGEST ? LONGEST : lasts, t);
+    }
+  }
+  lock_out(&lk);
+  return there;
 }

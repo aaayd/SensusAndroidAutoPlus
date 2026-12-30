@@ -50,18 +50,37 @@ static u32 crc_of(const u8 *p, u32 n)
 }
 static void seal(writer *s, u32 from) { u32 v = s->n <= s->cap ? crc_of(s->out + from, s->n - from) : 0; word(s, v); }      /* over the name and what is in it */
 
-u32 png_write(u8 *out, u32 cap, const u32 *px, int w, int h)
+static u32 begin(writer *s, int w, int h)              /* up to where the packed bytes begin; where the length of their part goes */
 {
   static const u8 head[8] = { 0x89, 'P', 'N', 'G', 13, 10, 26, 10 };
+  for (int i = 0; i < 8; i++) byte(s, head[i]);
+  word(s, 13); word(s, 0x49484452); word(s, (u32)w); word(s, (u32)h); byte(s, 8); byte(s, 6); byte(s, 0); byte(s, 0); byte(s, 0); seal(s, 12);
+  u32 where = s->n;
+  word(s, 0); word(s, 0x49444154);
+  byte(s, 0x78); byte(s, 0x01);
+  put_bits(s, 1, 1); put_bits(s, 1, 2);                /* one block, the last, with the fixed codes */
+  return where;
+}
+static u32 finish(writer *s, u32 where)
+{
+  symbol(s, 256);
+  if (s->held) put_bits(s, 0, 8 - (int)s->held);
+  word(s, s->b << 16 | s->a);
+  if (s->n > s->cap) return 0;
+  u32 n = s->n - where - 8;
+  s->out[where] = (u8)(n >> 24); s->out[where + 1] = (u8)(n >> 16); s->out[where + 2] = (u8)(n >> 8); s->out[where + 3] = (u8)n;
+  seal(s, where + 4);
+  u32 end = s->n;
+  word(s, 0); word(s, 0x49454E44); seal(s, end + 4);
+  return s->n <= s->cap ? s->n : 0;
+}
+
+u32 png_write(u8 *out, u32 cap, const u32 *px, int w, int h)
+{
   writer s = { out, cap, 0, 0, 0, 1, 0, px, w, 4 * w + 1 };
   if (w < 1 || h < 1 || w > 4096 || h > 4096) return 0;
   int all = s.row * h, back[3] = { 1, 4, s.row };
-  for (int i = 0; i < 8; i++) byte(&s, head[i]);
-  word(&s, 13); word(&s, 0x49484452); word(&s, (u32)w); word(&s, (u32)h); byte(&s, 8); byte(&s, 6); byte(&s, 0); byte(&s, 0); byte(&s, 0); seal(&s, 12);
-  u32 where = s.n;
-  word(&s, 0); word(&s, 0x49444154);
-  byte(&s, 0x78); byte(&s, 0x01);
-  put_bits(&s, 1, 1); put_bits(&s, 1, 2);              /* one block, the last, with the fixed codes */
+  u32 where = begin(&s, w, h);
   for (int i = 0; i < all && s.n < cap; ) {
     int best = 0, from = 0, step;
     for (int k = 0; k < 3; k++) {
@@ -73,16 +92,38 @@ u32 png_write(u8 *out, u32 cap, const u32 *px, int w, int h)
     if (best >= 4) { length(&s, best); distance(&s, from); step = best; } else { symbol(&s, (int)at(&s, i)); step = 1; }
     for (; step; step--, i++) { s.a = (s.a + at(&s, i)) % 65521; s.b = (s.b + s.a) % 65521; }
   }
-  symbol(&s, 256);
-  if (s.held) put_bits(&s, 0, 8 - (int)s.held);
-  word(&s, s.b << 16 | s.a);
-  if (s.n > cap) return 0;
-  u32 n = s.n - where - 8;
-  out[where] = (u8)(n >> 24); out[where + 1] = (u8)(n >> 16); out[where + 2] = (u8)(n >> 8); out[where + 3] = (u8)n;
-  seal(&s, where + 4);
-  u32 end = s.n;
-  word(&s, 0); word(&s, 0x49454E44); seal(&s, end + 4);
-  return s.n <= cap ? s.n : 0;
+  return finish(&s, where);
+}
+
+u32 png_write_letters(u8 *out, u32 cap, const u32 *px, int w, int h, u8 *work)
+{
+  enum { WINDOW = 32768, HEADS = 4096, LOOKS = 48 };
+  writer s = { out, cap, 0, 0, 0, 1, 0, px, w, 4 * w + 1 };
+  if (w < 1 || h < 1 || w > 1024 || h > 1024) return 0;
+  int all = s.row * h, *before = (int *)(void *)work, *last = before + WINDOW;      /* where the same four bytes, or others with their hash, were before: + 1, 0 never */
+  u8 *raw = (u8 *)(last + HEADS);
+  memset(last, 0, HEADS * sizeof *last);
+  for (int y = 0, o = 0; y < h; y++) { raw[o++] = 0; for (int x = 0; x < 4 * w; x++) raw[o++] = (u8)part(px[y * w + x / 4], x & 3); }
+  u32 where = begin(&s, w, h);
+  for (int i = 0; i < all && s.n < cap; ) {
+    int best = 0, from = 0, step;
+#define HASH(p) (((u32)(p)[0] | (u32)(p)[1] << 8 | (u32)(p)[2] << 16 | (u32)(p)[3] << 24) * 0x9E3779B1u >> 20)
+    if (i + 4 <= all) for (int k = last[HASH(raw + i)] - 1, looks = LOOKS; k >= 0 && i - k < WINDOW && looks && best < 258; looks--) {
+      int n = 0;
+      while (n < 258 && i + n < all && raw[k + n] == raw[i + n]) n++;
+      if (n > best) { best = n; from = i - k; }
+      int older = before[k & (WINDOW - 1)] - 1;
+      if (older >= k) break;                           /* its place was taken by a later one */
+      k = older;
+    }
+    if (best >= 4) { length(&s, best); distance(&s, from); step = best; } else { symbol(&s, raw[i]); step = 1; }
+    for (; step; step--, i++) {
+      if (i + 4 <= all) { int *l = &last[HASH(raw + i)]; before[i & (WINDOW - 1)] = *l; *l = i + 1; }
+      s.a = (s.a + raw[i]) % 65521; s.b = (s.b + s.a) % 65521;
+    }
+#undef HASH
+  }
+  return finish(&s, where);
 }
 
 int png_size(const u8 *p, u32 n, u32 *w, u32 *h, u32 *kind)
