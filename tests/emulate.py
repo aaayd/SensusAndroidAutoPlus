@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs build/pkg/AAProdigy.exe, the very file for the unit, in an ARM emulator, with the stand-in phone (phone.py) on its cable.
 
-  python tests/emulate.py <1..46, 101..120, 132..155> [-v]     one of the stories below; tests/run.py runs them all at once
+  python tests/emulate.py <1..46, 101..120, 132..158> [-v]     one of the stories below; tests/run.py runs them all at once
   on the processor of an IHU 3.0; with CPU=A15 in the environment on that of a 3.2
   needs: pip install unicorn
 
@@ -15,6 +15,7 @@ import shutil
 import struct
 import sys
 import time
+import zlib
 
 from PIL import Image
 from unicorn import Uc, UcError, UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_THUMB
@@ -244,6 +245,31 @@ class Air:                                             # the Wi-Fi network: what
     hop2 = ""                                          # what a time-to-live-2 echo finds (the phone behind the module); "" = no reply
 
 
+class Words:                                           # lrclib.net, over a TLS of Python's own; socket 0x901
+    here, reachable, need, permitted, open, answer, asked, inb, outb, tls, raw, up, cut, trusted = False, True, False, False, False, {}, [], None, None, None, b"", False, 0, True
+
+    def dial():
+        import ssl
+        c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); k = "words" if Words.trusted else "stranger"; c.load_cert_chain(os.path.join(DATA, k + ".pem"), os.path.join(DATA, k + ".key"))
+        Words.inb, Words.outb = ssl.MemoryBIO(), ssl.MemoryBIO(); Words.tls = c.wrap_bio(Words.inb, Words.outb, server_side=True); Words.raw, Words.up, Words.open, Words.over = b"", False, True, False
+
+    def feed(d):
+        import ssl
+        Words.inb.write(d)
+        try:
+            if not Words.up: Words.tls.do_handshake(); Words.up = True
+            while True: Words.raw += Words.tls.read(65536)
+        except ssl.SSLWantReadError: pass
+        except ssl.SSLError: Words.over = True
+        if b"\r\n\r\n" in Words.raw:
+            import urllib.parse as up
+            line = Words.raw.split(b"\r\n")[0].decode(); path, _, q = line.split(" ")[1].partition("?"); q = dict(up.parse_qsl(q)); Words.asked.append((path, q)); Words.head = Words.raw.decode(); Words.raw = b""
+            status, body = Words.answer(path, q); body = body.encode()
+            if len(Words.asked) % 2: out = b"HTTP/1.1 %d X\r\nContent-Length: %d\r\n\r\n" % (status, len(body)) + body
+            else: out = b"HTTP/1.1 %d X\r\nTransfer-Encoding: chunked\r\n\r\n" % status + b"".join(b"%x\r\n" % len(body[i:i + 700]) + body[i:i + 700] + b"\r\n" for i in range(0, len(body), 700)) + b"0\r\n\r\n"
+            Words.tls.write(out[:len(out) - Words.cut]); Words.over = True
+
+
 class Decoder:
     comp, cb, state, ports, buffers, inputs, free_out, log, broken, pictures, tallest = 0, 0, 1, {}, {0: [], 1: []}, [], [], [], 0, 0, 4096
 
@@ -379,11 +405,13 @@ def on_call(_uc, at, _size, _):
     elif n == "Sleep": return pause("Sleep", now + max(1, arg(0)))
     elif n == "CreateEventW":
         r = handle(None); events[r] = bool(arg(2)); last_error = 0
-        if arg(3) and wstr(arg(3)).startswith("AAProdigy_"):     # the app's and its service's own: one for both, and there if either has made it
+        if arg(3) and wstr(arg(3)) == "AAProdigy_hud_entered_3": last_error = 183 if Hud.entered else 0
+        elif arg(3) and wstr(arg(3)).startswith("AAProdigy_"):     # the app's and its service's own: one for both, and there if either has made it
             name = wstr(arg(3)); last_error = 183 if name in Usb.events or (name == "AAProdigy_view" and Usb.view) else 0
             if name == "AAProdigy_view" and STORY == "109": pass
             elif name in Usb.events: events.pop(r); r = Usb.events[name]
             else: Usb.events[name] = r
+        elif arg(3) and wstr(arg(3)) in Fdb.names: Fdb.names[wstr(arg(3))] = r; last_error = 183 if Fdb.here else 0
         elif arg(3): last_error = 0 if wstr(arg(3)).startswith("AVCDEC") and not Car.decodes else 183; Usb.events[wstr(arg(3))] = r; assert wstr(arg(3)) in ("AOA_DEVICEATTACH_EVENT", "AOA_DATA_RECV_EVENT", "AOA_AOAPCMD_COMPLETE_EVENT") or wstr(arg(3)).startswith("AVCDEC"), "the car's app needs to hear this one"
     elif n == "WaitForMultipleObjects":
         hs = [u32(arg(1) + 4 * i) for i in range(arg(0))]; ms = arg(3); assert not arg(2)
@@ -405,7 +433,7 @@ def on_call(_uc, at, _size, _):
     elif n == "InitializeCriticalSection": pass
     elif n == "CeGenRandom": uc.mem_write(arg(1), rnd.randbytes(arg(0))); r = 1
     elif n == "GetSystemTime": uc.mem_write(arg(0), struct.pack("<8H", 2026, 12, 6, 26, 9, 5, 7, 0))
-    elif n == "CreateMutexW": r = handle("mutex"); mutexes[r] = None; last_error = 0
+    elif n == "CreateMutexW": r = handle("mutex"); mutexes[r] = None; last_error = 183 if arg(2) and wstr(arg(2)) == "UI_FUNCDB_QUEUE_SYNC_FUNCTION_14" and Fdb.here else 0
     elif n == "ReleaseMutex": assert mutexes[arg(0)] is current; mutexes[arg(0)] = None; r = 1
     elif n == "MoveFileW":
         a, b = real(wstr(arg(0))), real(wstr(arg(1)))
@@ -413,10 +441,19 @@ def on_call(_uc, at, _size, _):
     elif n == "GetLocalTime": s = 45015 + clock_ahead + int(now) // 1000; uc.mem_write(arg(0), struct.pack("<8H", 2026, 12, 0, 25 + s // 86400, s // 3600 % 24, s // 60 % 60, s % 60, 0))
     elif n == "CreateFileMappingW":                      # only what the unit has made may be opened; nothing new may stay
         assert arg(0) == 0xFFFFFFFF and arg(2) == 4
+        if wstr(arg(5)) == "AAProdigy_hud_picture": assert arg(4) == 0xC010; Hud.picture = Hud.picture or alloc(0xC010); shared["AAProdigy_hud_picture"] = Hud.picture
         if wstr(arg(5)) == "AAProdigy_hud": assert arg(4) == 4096; Hud.at = Hud.at or alloc(4096); shared["AAProdigy_hud"] = Hud.at
+        if wstr(arg(5)) == "UI_FUNCDB_QUEUE_FUNCTION_14":
+            assert arg(4) == 0x10410
+            if Fdb.here and not Fdb.at: Fdb.at = alloc(0x10410); w32(Fdb.at, 0x10410, 0x10400, 0, 0, 0); shared["UI_FUNCDB_QUEUE_FUNCTION_14"] = Fdb.at; every.append(Fdb.live)
         r = handle(None); maps[r] = shared.get(wstr(arg(5))); last_error = 183 if maps[r] else 0
-    elif n == "MapViewOfFile": r = maps[arg(0)]; assert arg(1) == 4 or (arg(1) == 6 and r == Hud.at), "only for reading"
+    elif n == "MapViewOfFile": r = maps[arg(0)]; assert arg(1) == 4 or (arg(1) == 6 and r in (Hud.at, Hud.picture, Fdb.at)), "only for reading"
     elif n == "OpenProcess": assert arg(2) == 0x777; r = handle("DIMManager")
+    elif n in ("ReadProcessMemory", "WriteProcessMemory") and (Fdb.memory or arg(1) < 0x41000000):
+        assert files[arg(0)] == "DIMManager"; r = Fdb.memory_of(n[0] == "W", arg(1), arg(2), arg(3)); w32(arg(4), arg(3) if r else 0); last_error = 0 if r else 299
+    elif n == "ReadProcessMemory":                       # the helper's file in DIMManager; its first part cannot be read
+        assert files[arg(0)] == "DIMManager" and 0x41000000 <= arg(1) < 0x41003000 and arg(3) == 4096; Hud.reads += 1
+        if arg(1) > 0x41000000: uc.mem_write(arg(2), (bytes(0x40) + Hud.trace).ljust(4096, b"\0") if arg(1) == 0x41002000 else bytes(4096)); w32(arg(4), 4096); r = 1
     elif n == "CeLoadLibraryInProcess":
         assert files[arg(0)] == "DIMManager"; Hud.loads.append(wstr(arg(1))); Hud.marked = os.path.exists(os.path.join(DATA, "hud.try")); Hud.runs = Hud.loadable; r = 0x5550000 if Hud.loadable else 0; last_error = 193
     elif n.startswith("?GetHeadUpDisplay"): Hud.asked += 1; r = Hud.kind
@@ -496,15 +533,16 @@ def on_call(_uc, at, _size, _):
     elif n == "LoadLibraryW": name = wstr(arg(0)); r = 0 if name in missing else handle(name); last_error = 126 if not r else 0
     elif n == "GetProcAddressW":
         name = wstr(arg(1)); r = 0 if name in missing else stub(name); asked.add((files.get(arg(0)), name))
-    elif n in ("CreateToolhelp32Snapshot",): r = handle([arg(0)])
+    elif n in ("CreateToolhelp32Snapshot",): r = handle([arg(0), 0, arg(1)])
     elif n in ("Process32First", "Process32Next", "Module32First", "Module32Next"):
         s = files[arg(0)]
-        have = (["nk.exe", "QtArbiter.exe", "AAProdigy.exe"] + (["AndroidAuto.exe"] if Usb.stock else []) + (["DIMManager.exe"] if Hud.there else [])) if n[0] == "P" else ["AAProdigy.exe", "Qt5Core.dll"]
+        have = (["nk.exe", "QtArbiter.exe", "AAProdigy.exe"] + (["AndroidAuto.exe"] if Usb.stock else []) + (["DIMManager.exe"] if Hud.there else [])) if n[0] == "P" else Hud.modules if s[2] == 0x777 else ["AAProdigy.exe", "Qt5Core.dll"]
         i = 0 if n.endswith("First") else s[1]
-        s[1:] = [i + 1]
+        s[1] = i + 1
         if i < len(have):
             a = arg(1); assert u32(a) == (564 if n[0] == "P" else 1076), u32(a); wput(a + (36 if n[0] == "P" else 32), have[i]); r = 1
             if have[i] == "DIMManager.exe": w32(a + 8, 0x777)
+            if have[i].startswith("AAProdigyHud"): w32(a + 20, 0x41000000, 0x3000)
     # the driver
     elif n == "DeviceIoControl" and files[arg(0)] in ("VDP1:", "CPM1:"): r = unit30.control(files[arg(0)], *[arg(i) for i in range(1, 6)])
     elif n == "DeviceIoControl" and files[arg(0)] == "dtd":
@@ -540,7 +578,21 @@ def on_call(_uc, at, _size, _):
         if hop: uc.mem_write(arg(5), bytes(int(x) for x in hop.split("."))); w32(arg(5) + 4, 11013); r = 1   # ICMP_ECHO_REPLY: Address, then IP_TTL_EXPIRED_TRANSIT
     elif n == "IcmpCloseHandle": r = 1
     elif n == "WSAGetLastError": r = Air.error
-    elif n == "socket": r = 0x900
+    elif n == "socket": r = 0x901 if Words.here else 0x900
+    elif n == "gethostbyname":
+        assert Words.here and cstr(arg(0)) == "lrclib.net"
+        if Words.reachable: a = alloc(48); w32(a, 0, 0, 2 | 4 << 16, a + 16, a + 24, 0); uc.mem_write(a + 24, bytes((192, 0, 2, 7))); r = a
+        else: r, Air.error = 0, 11001
+    elif n in ("connect", "getsockopt", "closesocket", "send", "recv") and arg(0) == 0x901:
+        if n == "connect":
+            fam, port, *ip = struct.unpack(">HH4B", uc.mem_read(arg(1), 8)); assert (fam, port, ip) == (0x200, 443, [192, 0, 2, 7]); r = 0xFFFFFFFF
+            Air.error = 10035 if not Words.need or "https://lrclib.net:443/" in Air.urls else 10013
+            if Air.error == 10035: Words.dial()
+        elif n == "getsockopt": w32(arg(3), 0)
+        elif n == "closesocket": Words.open = False
+        elif n == "send": k = min(arg(2), rnd.randint(1, 900)); Words.feed(bytes(uc.mem_read(arg(1), k))); r = k
+        elif Words.outb.pending: d = Words.outb.read(min(arg(2), rnd.randint(1, 5000))); uc.mem_write(arg(1), d); r = len(d)
+        else: r = 0
     elif n == "closesocket": assert arg(0) != 0xFFFFFFFF; Air.open = False
     elif n == "GetAdaptersInfo":
         a = arg(0); assert u32(arg(1)) >= 0x500; uc.mem_write(a, b"\0" * 0x500); w32(a, a + 0x280)
@@ -558,6 +610,11 @@ def on_call(_uc, at, _size, _):
         rd, wr, bad, tv = arg(1), arg(2), arg(3), arg(4)
         for s_ in (rd, wr, bad):
             if s_: assert u32(s_) == 0 or u32(s_ + 4) != 0xFFFFFFFF, "NONE socket in select"
+        if u32((rd or wr) + 4) == 0x901:
+            def words_end():
+                if wr or Words.outb.pending or Words.over: w32(bad, 0); return 1
+                return 0
+            return pause("select", now + u32(tv) * 1000 + u32(tv + 4) // 1000, lambda: wr or Words.outb.pending or Words.over, words_end)
 
         def end():
             if wr and Air.ok: w32(bad, 0); return 1
@@ -701,7 +758,7 @@ def on_call(_uc, at, _size, _):
     elif n == "FwpmSubLayerAdd0": assert uc.mem_read(arg(1) + 40, 2) == b"\xff\xff"
     elif n == "FwpmFilterAdd0":
         a, c = arg(1), u32(arg(1) + 84)
-        assert (u32(a + 24), u32(a + 80), u32(a + 88)) == (8, 2, 0x1002) and (u32(c + 20), u32(c + 24)) == (1, 6) and (u32(c + 28 + 20), u32(c + 28 + 24)) == (2, 5277), "the rule"
+        assert (u32(a + 24), u32(a + 80), u32(a + 88)) == (8, 2, 0x1002) and (u32(c + 20), u32(c + 24)) == (1, 6) and (u32(c + 28 + 20), u32(c + 28 + 24)) == (2, 443 if Words.here else 5277), "the rule"
         Air.rule = True; w32(arg(3), 9, 0)
     elif n == "?GetInstance@QVICIFStreamCore@@SAPAV1@XZ": r = 0x7000F200
     elif n.startswith("?SetOnEventCallback@QVICIFStreamCore"): assert current is gui; Air.cb = arg(1); r = 1
@@ -784,7 +841,8 @@ def on_call(_uc, at, _size, _):
 
 class Map: dec, out, can_open, can_draw, takes, draws, got, drawn, last, answers, log, by = 0, 0, True, True, 5, 0, [], [], [], [], [], None
 class Hud:                                               # the car's head-up display, and the helper that DIMManager.exe is given (hud/helper.c); the helper itself is not run here
-    kind, there, loadable, runs, at, asked, loads, marked, answers, state = 0, True, True, False, 0, 0, [], False, True, 2
+    kind, there, loadable, runs, at, asked, loads, marked, answers, state, picture = 0, True, True, False, 0, 0, [], False, True, 2, 0
+    modules, trace, reads, entered = ["COREDLL.dll", "AAProdigyHud3.dll"], struct.pack("<8I", 0x54445548, 0x45434152, 3, 1, 1, 5, 6, 0x1234), 0, True      # what is seen of it from outside
 
     def live():                                          # a round of it
         if Hud.runs and Hud.at and u32(Hud.at) == 0x48554431:
@@ -795,6 +853,75 @@ class Hud:                                               # the car's head-up dis
         v = struct.unpack("<2I9i12s12s12s64s64s128s256s", uc.mem_read(Hud.at + 56, 592)); t = lambda b: b.decode("utf-16le").split("\0")[0]
         assert not u32(Hud.at + 52) & 1
         return dict(zip(("active", "turn", "arrow", "symbol", "direction", "keep_left", "link", "plot", "route", "lanes", "left"), v), open=list(v[11]), take=list(v[12]), best=list(v[13]), label=t(v[14]), far=t(v[15]), road=t(v[16]), line=t(v[17]))
+
+
+def queue_held(): return any(v is current for v in mutexes.values())
+class Fdb:                                               # DIMManager's end of its queue, as sensus-hud-research describes it. here: whether the unit has it at all
+    here, at, takes, held, calls, wrong, slots, shown, flashes, since = True, 0, True, False, [], [], {}, None, [], 0
+    names = {"UI_FUNCDB_SERVER_FUNCWAIT_14": 0, "EVHANDLER_EVNAME_DIMMANAGER.EXE": 0}
+
+    # its memory, as src/hudmem.c looks at it: the program (a sum over zeros is patched into nothing: `code` is what is read there), and the table of the drawn pictures
+    memory, code, keeper, files, writes, moved, lossy, missing = False, b"", 0x300000, {}, [], False, False, {}
+    def png(kind, number, w, h, size):
+        im = Image.new("RGBA", (w, h), (0, 0, 0, 0)); im.paste((255, 255, 255, 255), (4, 4, w - 4, h - 4)); b = io.BytesIO(); im.save(b, "PNG"); b = b.getvalue()
+        k = b.index(b"IDAT") - 4; fill = b"tEXt" + b"x\0" + b"y" * (size - len(b) - 14); return b[:k] + struct.pack(">I", len(fill) - 4) + fill + struct.pack(">I", zlib.crc32(fill)) + b[k:]
+    def table():
+        t = [0] * 900
+        for k in range(20): t[4 + 42 * k] = t[5 + 42 * k] = 0xFFFFFFFF
+        for k, (number, s) in enumerate(sorted(Fdb.slots.items())):
+            t[4 + 42 * k] = number; t[5 + 42 * k] = 1
+            if s["at"] > now: continue
+            for kind in (1, 7, 10, 13) + ((6, 12) if s["lanes"] else ()):
+                at = 0x400000 + (number & 0x3FF) * 0x40000 + kind * 0x4000
+                if at not in Fdb.files: Fdb.files[at] = bytearray((Fdb.png(kind, number, 194, 83, 3788) if kind in (10, 13) else Fdb.png(kind, number, 96, 110, 0x900))); s.setdefault("files", {})[kind] = at
+                t[1 + 42 * k + kind + 24] = at
+        return struct.pack("<900I", *t)
+    def memory_of(write, at, buf, n):
+        if not Fdb.memory: return 0
+        if Fdb.missing and at in Fdb.missing: Fdb.missing[at] -= 1; Fdb.missing = {k: v for k, v in Fdb.missing.items() if v}; return 0      # a page that is not loaded yet
+        if write:
+            f = [a for a in Fdb.files if a <= at and at + n <= a + len(Fdb.files[a])]; Fdb.writes.append((at, n)); assert f and queue_held(), "a write past a picture, or while others may call"
+            num = [k for k, s in Fdb.slots.items() if f[0] in s.get("files", {}).values()]; assert num and not (Fdb.shown and Fdb.shown["picture"] == num[0]), "a write into what is shown"
+            if not Fdb.lossy or len(Fdb.writes) % 2 == 0: Fdb.files[f[0]][at - f[0]:at - f[0] + n] = uc.mem_read(buf, n)
+            return 1
+        for a, b in [(0x11000, Fdb.code), (0x165724, struct.pack("<I", 0x200000)), (0x200090, struct.pack("<I", Fdb.keeper)), (Fdb.keeper, Fdb.table())] + list(Fdb.files.items()):
+            if a <= at and at + n <= a + len(b): uc.mem_write(buf, bytes(b[at - a:at - a + n])); return 1
+        return 0
+
+    def live():
+        if not Fdb.at: return
+        seen, wake = (Fdb.names[n] for n in Fdb.names); sync = u32(Fdb.at + 16)
+        if Fdb.held:
+            if events[seen]:                             # its answer was seen
+                events[seen] = False; Fdb.held = False
+                if u32(Fdb.at + 16): Fdb.wrong.append("released with sync %d" % u32(Fdb.at + 16)); w32(Fdb.at + 16, 0)
+            return
+        if wake and events[wake] and Fdb.takes:
+            events[wake] = False
+            if sync != 1: return
+            n = u32(Fdb.at + 8); w = struct.unpack("<%dI" % (n // 4), uc.mem_read(Fdb.at + 20, n)); assert u32(Fdb.at + 12) == 0 and n % 4 == 0
+            w32(Fdb.at + 16, 4); Fdb.held = True; Fdb.since = now; Fdb.do(w)
+
+    def do(w):
+        Fdb.calls.append((int(now), w[0] & 0xFFFF))
+        if w[0] == 0x000E000D:
+            assert len(w) == 363 and all(w[i] for i in (1, 84, 150, 213, 259)) and w[69] == 0xFFFFFFFF and w[86] == 6
+            Fdb.slots.setdefault(w[68], dict(at=now + 500, symbol=w[70], route=w[72], left=w[74], direction=w[76], lanes=w[292], open=w[297:297 + w[292]], take=w[313:313 + w[292]], best=w[329:329 + w[292]], back=w[345])); assert w[67] == 1
+        elif w[0] == 0x000E000F:
+            assert len(w) == 2
+            for k in [k for k in Fdb.slots if k <= w[1]]: del Fdb.slots[k]
+            if Fdb.shown and Fdb.shown["picture"] and Fdb.shown["picture"] <= w[1]: Fdb.flashes.append("the picture on show is dropped")
+        elif w[0] == 0x000E0004:
+            o, names = 102, []
+            for i in range(16): n = w[o]; t = struct.pack("<%dI" % ((n + 1) // 2), *w[o + 1:o + 1 + (n + 1) // 2]); names.append(t[:2 * n].decode("utf-16le")); o += 1 + (n + 1) // 2; assert w[4] == 0 or w[86 + i] == n or w[86 + i] == 0 == n
+            assert len(w) == o + 5, (len(w), o)
+            if not w[2]: assert w[3] == 1 and w[4] == 0 and w[o + 1] == 0xFFFFFFFF; Fdb.shown = None; return
+            assert w[4] == 10 and w[6:16] == tuple(range(1, 11))
+            keyed = w[o + 1] != 0xFFFFFFFF
+            if keyed and (w[o] not in Fdb.slots or Fdb.slots[w[o]]["at"] > now): Fdb.flashes.append("a picture that is not there"); return
+            assert (w[25] == 0x21) == keyed
+            Fdb.shown = dict(picture=w[o] if keyed else 0, glyph=Fdb.slots[w[o]] if keyed and w[o + 3] == 0 else None, next=names[0], far=names[1], road=names[2], line=names[7])
+        else: assert 0, hex(w[0])
 
 
 class Dim: ready, takes, asked, shown, image, points, freed = False, True, [], [], None, None, 0
@@ -2904,21 +3031,22 @@ def story_151():
 
 
 
-def hud_on(): os.makedirs(DATA, exist_ok=True); f = os.path.join(DATA, "settings.txt"); open(f, "a", newline="").write("hud_guidance = 1\r\n")
+def hud_on(): os.makedirs(DATA, exist_ok=True); f = os.path.join(DATA, "settings.txt"); open(f, "a", newline="").write("hud_guidance = 1\r\nhud_library = 1\r\n")
 def hud_mark(): return os.path.exists(os.path.join(DATA, "hud.try"))
 
 
 def story_152():
     """the head-up display: the setting, the helper, and what it is told"""
     if CPU == "A9": make_30()
+    else: os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("hud_library = 1\r\n")
     Hud.kind = 2; start(); place(4); advance(1500); every.append(Hud.live)
     p = new_phone(); plug(p); check("a picture", session(p)); p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); advance(4000)
     check("as it comes: the car is not even asked, and nothing is loaded", props["hudGuidance"] == 0 and not Hud.asked and not Hud.loads and not Hud.at, (Hud.asked, Hud.loads))
     p.message(9, 0x8003, pb((1, 2))); emit("command(int,int)", 29, 1); advance(4000)
     check("switched on: kept. Before a phone guides nothing happens", "hud_guidance = 1" in open(os.path.join(DATA, "settings.txt")).read() and props["hudGuidance"] == 1 and not Hud.asked and not Hud.loads, (Hud.asked, Hud.loads))
     p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); p.message(9, 0x8005, pb((1, 350))); advance(3500)
-    check("the first turn: DIMManager loads it, from memory and not from the disk", Hud.loads == ["\\Temp\\AAProdigyHud1.dll"], Hud.loads)
-    check("it is the file of the package", open(os.path.join(UNIT, "Temp", "AAProdigyHud1.dll"), "rb").read() == open(os.path.join(PKG, "AAProdigyHud.dll"), "rb").read()); check("with a mark on the disk by then", Hud.marked)
+    check("the first turn: DIMManager loads it, from memory and not from the disk", Hud.loads == ["\\Temp\\AAProdigyHud3.dll"], Hud.loads)
+    check("it is the file of the package", open(os.path.join(UNIT, "Temp", "AAProdigyHud3.dll"), "rb").read() == open(os.path.join(PKG, "AAProdigyHud.dll"), "rb").read()); check("with a mark on the disk by then", Hud.marked)
     t = Hud.turn(); check("left, 350 m", (t["active"], t["arrow"], t["symbol"], t["direction"], t["route"], t["link"], t["plot"]) == (1, 1, 1, 6, 12, 19, 1) and (t["label"], t["far"], t["road"], t["line"]) == ("", "350 m", "Main Street", "350 m Main Street"), t)
     advance(6000); check("it has been seen for a while: the mark is gone", not hud_mark())
     p.message(9, 0x8005, pb((1, 300))); advance(500); n = Hud.turn(); check("another distance is no other sign", n["far"] == "300 m" and n["turn"] == t["turn"], n)
@@ -2938,19 +3066,25 @@ def story_152():
     t = steps(7, lane(-9), lane(1)); check("a turn back to the right, where one drives on the left", (t["lanes"], t["open"][:2], t["left"]) == (2, [16, 1], 1), t)
     t = steps(7, lane(-4, -1), lane(1)); check("two arrows to follow in one lane, which the car cannot draw: no lanes", t["arrow"] and t["lanes"] == 0 and not any(t["open"]), t); t = steps(7, lane(-4), lane(0)); check("a lane that is not known: no lanes", t["lanes"] == 0, t)
     p.message(9, 0x8004, pb((1, "Stra\u00dfe " + "\u0416" * 100), (2, 1), (3, 4))); advance(500); t = Hud.turn(); check("a long name in other letters is cut at its room", len(t["road"]) == 63 and t["road"].startswith("Stra\u00dfe \u0416") and len(t["line"]) <= 127, t)
-    p.message(9, 0x8003, pb((1, 2))); advance(500); check("the route ends: nothing any more", Hud.turn()["active"] == 0)
+    p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); p.message(9, 0x8005, pb((1, 350))); advance(500); before = Hud.turn()
+    p.message(9, 0x8003, pb((1, 2))); advance(2000); check("the phone stops guiding for a moment: the turn stays", Hud.turn() == before, Hud.turn())
+    p.message(9, 0x8003, pb((1, 1))); advance(3000); p.message(9, 0x8005, pb((1, 300))); advance(500); t = Hud.turn(); check("it goes on without naming the turn: still there, and the distance goes on", t["active"] == 1 and t["road"] == "Main Street" and t["far"] == "300 m" and t["turn"] == before["turn"], t)
+    p.message(9, 0x8004, pb((1, "Ring Road"), (2, 2), (3, 4))); advance(500); check("the next turn takes its place", Hud.turn()["road"] == "Ring Road"); p.message(9, 0x8003, pb((1, 2))); p.message(9, 0x8003, pb((1, 1))); advance(14000); a = Hud.turn()["active"]; advance(2000); check("but not for ever", a == 1 and Hud.turn()["active"] == 0)
+    p.message(9, 0x8004, pb((1, "Z"), (2, 2), (3, 4))); advance(500); p.message(9, 0x8003, pb((1, 2))); advance(2500); a = Hud.turn()["active"]; advance(1000); check("the route ends: nothing any more, after three seconds", a == 1 and Hud.turn()["active"] == 0)
     p.message(9, 0x8004, pb((1, "Z"), (2, 2), (3, 4))); advance(500); a = Hud.turn()["active"]; emit("command(int,int)", 29, 0); advance(500); check("switched off while it guides: nothing any more", a == 1 and Hud.turn()["active"] == 0 and u32(Hud.at) == 0x48554431)
     emit("command(int,int)", 29, 1); advance(500); check("and on again: there at once, by the same helper", Hud.turn()["active"] == 1 and len(Hud.loads) == 1)
     unplug(); advance(3000); check("the cable is pulled: nothing any more", Hud.turn()["active"] == 0); check("no street is in the log", not any(x in the_log() for x in ("Main Street", "350 m Main")))
     p = new_phone(); plug(p); session(p); p.message(9, 0x8004, pb((1, "Z"), (2, 2), (3, 4))); advance(1000); Hud.answers = False; advance(12000)
-    check("DIMManager is heard no more: said so, and a mark, so that the next run leaves it alone", hud_mark() and "nothing is heard of the helper" in the_log()); n = len(Hud.loads); advance(10000); check("it is not loaded again", len(Hud.loads) == n); unplug(); advance(2500)
+    check("DIMManager is heard no more: said so, and a mark, so that the next run leaves it alone", hud_mark() and "nothing is heard of the helper" in the_log()); log = the_log()
+    check("and what can be seen of it from outside", all(x in log for x in ("DIMManager runs on (777)", "looked for it: its entry was called", "DIMManager has the file, at 41000000, 3000 bytes", "its entry was called 1 times, the last reason 1; came to step 5 (it has memory), error 6, found 1234 in the memory")) and Hud.reads == 3, [l for l in log.splitlines() if "[hud]" in l][-8:])
+    n = len(Hud.loads); advance(10000); check("it is not loaded again", len(Hud.loads) == n); unplug(); advance(2500)
 
 
 def story_153():
     """the head-up display in cars where nothing may happen: none fitted; and what goes wrong"""
     hud_on(); start(); place(4); every.append(Hud.live)
     p = new_phone(); plug(p); check("a picture", session(p)); p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); advance(10000)
-    check("a car without one, with the setting on: asked, and nothing is touched", Hud.asked and not Hud.loads and not Hud.at and not hud_mark() and not os.path.exists(os.path.join(UNIT, "Temp", "AAProdigyHud1.dll")) and "it has none" in the_log(), (Hud.asked, Hud.loads))
+    check("a car without one, with the setting on: asked, and nothing is touched", Hud.asked and not Hud.loads and not Hud.at and not hud_mark() and not os.path.exists(os.path.join(UNIT, "Temp", "AAProdigyHud3.dll")) and "it has none" in the_log(), (Hud.asked, Hud.loads))
     check("and Android Auto goes on", props["turn"] == "Main Street" and props["projecting"] == 1); Hud.kind = 1; advance(3000); check("a kind that is not known: as none", not Hud.loads)
     Hud.kind, Hud.loadable = 4, False; advance(5000); check("DIMManager does not load it: said so, once, and no mark stays", len(Hud.loads) == 1 and not hud_mark() and "DIMManager does not load it, error 193" in the_log(), Hud.loads); unplug(); advance(2500)
 
@@ -2964,9 +3098,275 @@ def story_154():
     Hud.state = 4; w32(Hud.at + 28, 0xC0000005, 0x1234); advance(1000); check("a fault in the helper: in the log, and a mark", "a fault in the helper, caught: c0000005 at 1234" in the_log() and hud_mark()); unplug(); advance(2500)
 
 
+def story_171():
+    """DIMManager says that it has loaded the helper, and the helper never begins, as in a car"""
+    hud_on(); Hud.kind, Hud.answers, Hud.entered = 2, False, False; Hud.trace = struct.pack("<8I", 0x54445548, 0x45434152, 3, 0, 0, 0, 0, 0); start(); place(4); every.append(Hud.live)
+    p = new_phone(); plug(p); check("a picture", session(p)); p.message(9, 0x8004, pb((1, "X"), (2, 1), (3, 4))); advance(16000); log = the_log()
+    check("its entry was never called: both ways of looking say so", "its entry was never called" in log and "its entry was called 0 times, the last reason 0; came to step 0 (none)" in log and hud_mark(), [l for l in log.splitlines() if "[hud]" in l])
+    Hud.modules = ["COREDLL.dll"]; Hud.reads = 0; emit("command(int,int)", 29, 1); advance(2000); check("not again in this run", len(Hud.loads) == 1 and not Hud.reads); check("Android Auto goes on", props["projecting"] == 1); unplug(); advance(2500)
+
+
+def story_160():
+    """the same, and DIMManager does not have the file after all, or is gone"""
+    hud_on(); Hud.kind, Hud.answers = 2, False; Hud.modules = ["COREDLL.dll"]
+    if CPU == "A9": make_30()
+    start(); place(4); every.append(Hud.live); p = new_phone(); plug(p); check("a picture", session(p)); p.message(9, 0x8004, pb((1, "X"), (2, 1), (3, 4))); advance(5000 if CPU == "A9" else 16000)
+    if CPU == "A9": Hud.there = False; advance(11000); check("DIMManager has gone: said so, and nothing is read", "DIMManager is not found (0)" in the_log() and not Hud.reads, [l for l in the_log().splitlines() if "[hud]" in l])
+    else: check("without the file: said so, and nothing is read", "DIMManager does not have the file" in the_log() and not Hud.reads, [l for l in the_log().splitlines() if "[hud]" in l])
+    unplug(); advance(2500)
+
+
+def story_169():
+    """the head-up display: Japanese streets, and a picture of our own in the place of the car's arrow"""
+    hud_on(); Hud.kind = 2; start(); place(4); every.append(Hud.live); p = new_phone(); plug(p); check("a picture", session(p))
+    ring = "\u9996\u90fd\u9ad8\u901f\u90fd\u5fc3\u74b0\u72b6\u7dda"
+    for i, w in enumerate(["\u897f\u306b\u9032\u3080", ring * 8, "a" + ring * 8, "ab" + ring * 8]):
+        p.message(9, 0x8004, pb((1, w), (2, 1), (3, 4))); p.message(9, 0x8005, pb((1, 350))); advance(500 if i else 4000); t = Hud.turn()
+        check("a street in Japanese, %d letters: whole letters, from its start" % len(w), w.startswith(t["road"]) and len(t["road"]) >= min(len(w), 50) and t["line"].startswith("350 m ") and w.startswith(t["line"][6:]), ascii(t))
+    size = lambda: struct.unpack("<4I", uc.mem_read(Hud.picture, 16)); place_at = Hud.at + 56 + 592
+    w32(place_at, 5000, 200, 150, 0x806); advance(1000); check("as it comes no picture is made; the measures are in the log", size()[3] == 0 and "200x150, kind 806, 5000 bytes" in the_log(), size())
+    f = os.path.join(DATA, "settings.txt"); emit("command(int,int)", 29, 1); unplug(); advance(3000); check("hud_picture is kept in the settings, 0 as it comes", "hud_picture = 0" in open(f).read())
+
+
+def story_170():
+    """the test picture of the head-up display"""
+    hud_on(); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("hud_picture = 1\r\n"); Hud.kind = 2; start(); place(4); every.append(Hud.live); p = new_phone(); plug(p); check("a picture", session(p))
+    p.message(9, 0x8004, pb((1, "X"), (2, 1), (3, 4))); advance(4000); at = Hud.at + 56 + 592; size = lambda: struct.unpack("<4I", uc.mem_read(Hud.picture, 16))
+    check("none before the car has drawn an arrow", size()[3] == 0)
+    for n, w, h in ((5000, 200, 150), (3000, 120, 90), (700, 120, 90)):
+        w32(at, n, w, h, 0x806); advance(1000); q, a, b, m = size(); check("%dx%d in %d bytes: made to its measures, and not larger" % (w, h, n), not q & 1 and (a, b) == (w, h) and 0 < m <= n, size())
+        im = Image.open(io.BytesIO(bytes(uc.mem_read(Hud.picture + 16, m)))); im.load(); check("a PNG file as any program reads it", im.size == (w, h) and im.mode == "RGBA")
+    w32(at, 90, 120, 90, 0x806); advance(3000); check("no room for any: none, and it is not tried over and over", size()[3] == 0 and the_log().count("cannot be made small enough") == 1); unplug(); advance(2500)
+
+
+def queue_on(kind=2): os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("hud_guidance = 1\r\n"); Hud.kind = kind; start(); place(4); p = new_phone(); plug(p); check("a picture", session(p)); return p
+
+
+def story_161():
+    """the head-up display of a 3.2 over DIMManager's own queue"""
+    p = queue_on(); advance(3000); check("before the phone guides nothing happens", not Fdb.at and not Hud.loads)
+    p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8005, pb((1, 350))); p.message(9, 0x8004, pb((1, "\u897f\u901a\u308a"), (2, 1), (3, 4))); advance(2600); f = Fdb.shown
+    check("first the words, at once", f and not f["picture"] and (f["next"], f["far"], f["road"], f["line"]) == ("Next:", "350 m", "\u897f\u901a\u308a", "350 m \u897f\u901a\u308a"), ascii(f)); check("a mark on the disk by then, and a word for the next run", hud_mark() and os.path.exists(os.path.join(DATA, "hud.shown")), (hud_mark(), os.listdir(DATA)))
+    advance(4500); g = (Fdb.shown or {}).get("glyph"); check("then the arrow to the left", g and (g["symbol"], g["route"], g["direction"], g["lanes"]) == (1, 12, 6, 0), ascii(Fdb.shown)); check("nothing is loaded into DIMManager", not Hud.loads and not Hud.at)
+    advance(8000); check("the mark is gone", not hud_mark()); n = len(Fdb.calls); advance(7000); check("sent again now and then, not all the time", 5 <= len(Fdb.calls) - n <= 12, len(Fdb.calls) - n)
+    p.message(9, 0x8005, pb((1, 300))); advance(500); check("the distance goes on under the same picture", Fdb.shown["far"] == "300 m" and Fdb.shown["glyph"] is g)
+    p.message(9, 0x8004, pb((1, "B"), (2, 2), (3, 4))); advance(2500); check("the next turn: the last one stays whole until it is drawn", Fdb.shown["glyph"] is g and Fdb.shown["road"] == "\u897f\u901a\u308a", ascii(Fdb.shown)); advance(2500); g = Fdb.shown["glyph"]; check("then the new one, words and all", g["route"] == 4 and Fdb.shown["road"] == "B", Fdb.shown); advance(2000); check("and the old picture is dropped", len(Fdb.slots) == 1, Fdb.slots)
+    want = {(1, 5): 10, (2, 5): 6, (1, 3): 14, (2, 3): 2, (1, 6): 10, (2, 6): 6, (1, 9): 14, (2, 9): 2, (3, 14): 0}; got = {}
+    for (side, what) in want: p.message(9, 0x8004, pb((1, "X"), (2, side), (3, what))); advance(5200); g = Fdb.shown["glyph"]; got[side, what] = g["route"] if g and g["symbol"] == 1 and g["direction"] * 2 == g["route"] else None
+    check("every turn as an arrow that was seen in a car", got == want, got)
+    for side, angle, w in ((2, 90, 4), (2, 180, 0), (2, 270, 12), (1, 90, 12)): p.message(9, 0x8004, pb((1, "X"), (2, side), (3, 13), (5, 2), (6, angle))); advance(5200); g = Fdb.shown["glyph"]; check("a roundabout, %d" % angle, g and (g["symbol"], g["route"], g["left"]) == (16, w, side == 1), g)
+    lane = lambda *l: (3, b"".join(pb((1, pb((1, abs(s)), *([(2, 1)] if s < 0 else [])))) for s in l)); p.message(9, 0x8006, pb((1, pb((1, pb((1, 7))), (2, pb((1, "Y"))), lane(-4), lane(-4, 1), lane(1))))); advance(5200); g = Fdb.shown["glyph"]
+    check("lanes", g and (g["lanes"], g["open"], g["take"], g["best"]) == (3, (64, 65, 1), (64, 64, 0), (1, 1, 0)), g)
+    p.message(9, 0x8004, pb((1, "Home"), (2, 3), (3, 19))); advance(1000); advance(4500); check("the end: straight on", Fdb.shown["glyph"]["route"] == 0 and Fdb.shown["road"] == "Home", Fdb.shown)
+    for i in range(12): p.message(9, 0x8004, pb((1, "Q%d" % i), (2, 1 + i % 2), (3, 4))); advance(700)
+    advance(5000); check("many turns in a row: the last of them", Fdb.shown["road"] == "Q11" and Fdb.shown["glyph"]["route"] == 4, Fdb.shown); advance(2000); check("no pictures are left behind", len(Fdb.slots) == 1, Fdb.slots)
+    p.message(9, 0x8003, pb((1, 2))); advance(2000); check("a short pause: it stays", Fdb.shown); advance(2500); check("the route ends: all is taken off, and no word is left", not Fdb.shown and not Fdb.slots and not os.path.exists(os.path.join(DATA, "hud.shown")))
+    p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); advance(5500); check("a new route", Fdb.shown and Fdb.shown["glyph"], Fdb.shown); emit("command(int,int)", 29, 0); advance(1000); check("switched off: nothing any more", not Fdb.shown); emit("command(int,int)", 29, 1); advance(5500); check("on again", Fdb.shown and Fdb.shown["glyph"])
+    unplug(); advance(4000); check("the cable is pulled: nothing any more", not Fdb.shown); check("never off the display in between, and every answer was seen", not Fdb.flashes and not Fdb.wrong and not Fdb.held, (Fdb.flashes, Fdb.wrong)); check("no street is in the log", "Main Street" not in the_log())
+
+
+def story_162():
+    """DIMManager's queue: the HMI is calling, or it does not take calls; another queue; what the last run left"""
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "hud.shown"), "w").close(); p = queue_on(5); p.message(9, 0x8004, pb((1, "X"), (2, 1), (3, 4))); advance(2600)
+    check("what the last run left is taken away first", Fdb.calls and Fdb.calls[0][1] == 4 and "what the last run left is taken away: 1" in the_log()); advance(4500); check("the arrow", Fdb.shown and Fdb.shown["glyph"])
+    w32(Fdb.at + 16, 1); n = len(Fdb.calls); before = bytes(uc.mem_read(Fdb.at + 20, 64)); uc.mem_write(Fdb.at + 20, b"HMI!" * 16); advance(3000); check("the car's own HMI is calling: its call is not touched", len(Fdb.calls) == n and bytes(uc.mem_read(Fdb.at + 16, 68)) == struct.pack("<I", 1) + b"HMI!" * 16); w32(Fdb.at + 16, 0)
+    advance(2000); check("then it goes on", len(Fdb.calls) > n and Fdb.shown); Fdb.takes = False; advance(9000); log = the_log()
+    check("it takes no calls: three times, then given up, with a mark, and the queue is free", log.count("does not take a call") == 3 and "nothing more is tried" in log and hud_mark() and u32(Fdb.at + 16) == 0, [l for l in log.splitlines() if "[hud]" in l][-6:]); check("Android Auto goes on", props["projecting"] == 1); unplug(); advance(2500)
+
+
+OUT_HUD = os.path.join(HERE, "build", "hudpics"); os.makedirs(OUT_HUD, exist_ok=True)
+def forge(size, want):                                  # bytes of that CRC-32: zeros, and four at the end that make it so
+    back = [0] * 256; tab = [0] * 256
+    for i in range(256):
+        v = i
+        for _ in range(8): v = v >> 1 ^ (0xEDB88320 if v & 1 else 0)
+        tab[i] = v; back[v >> 24] = i
+    s = zlib.crc32(bytes(size - 4)) ^ 0xFFFFFFFF; e = want ^ 0xFFFFFFFF; ks = []
+    for _ in range(4): i = back[e >> 24]; ks.insert(0, i); e = (e ^ tab[i]) << 8 & 0xFFFFFFFF
+    out = b""
+    for i in ks: out += bytes([(s ^ i) & 255]); s = s >> 8 ^ tab[i]
+    b = bytes(size - 4) + out; assert zlib.crc32(b) == want; return b
+def memory_on(good=True): Fdb.memory = True; Fdb.code = forge(0x82D70, 0x6B0DACAB) if good else bytes(0x82D70)
+def hud_file():                                         # the picture that the head-up display was sent last
+    s = Fdb.shown and Fdb.shown["glyph"]; f = s and Fdb.files.get(s.get("files", {}).get(10)); im = f and Image.open(io.BytesIO(bytes(f))); im and im.load(); return im
+def inks(im): return {p[:3] for p in im.getdata() if p[3] == 255}
+
+
+def story_164():
+    """our own picture on the head-up display: into DIMManager's memory, before it is shown"""
+    memory_on(); p = queue_on(); emit("command(int,int)", 32, 1); check("chosen on the page, and kept", props["hudPicture"] == 1 and "hud_picture = 1" in open(os.path.join(DATA, "settings.txt")).read())
+    far = lambda m, s=0: p.message(9, 0x8007, pb((1, pb((1, pb((1, m), (2, str(m)), (3, 1))), (2, s or max(1, m // 6)))))); turn = lambda kind, road: p.message(9, 0x8006, pb((1, pb((1, pb((1, kind))), (2, pb((1, road)))))))
+    p.message(9, 0x8003, pb((1, 1))); turn(8, "A"); far(900); advance(4200); im = hud_file(); check("the arrow is ours, of the car's size, sooner than after 3.5 s", im and im.size == (194, 83) and inks(im) == {(0x40, 0xF0, 0xE0)}, im and inks(im)); im and im.save(os.path.join(OUT_HUD, "far.png"))
+    n = len(Fdb.writes); far(850); advance(3000); check("far off nothing is drawn anew", len(Fdb.writes) == n and Fdb.shown["far"] == "850 m", (n, len(Fdb.writes)))
+    bars = []
+    for m in (380, 290, 180, 90, 20):
+        far(m); advance(400); check("%d m: the words go on at once" % m, Fdb.shown["far"] == "%d m" % m, Fdb.shown); advance(2400); im = hud_file(); im.save(os.path.join(OUT_HUD, "%d.png" % m)); bars.append(sum(im.getpixel((172, y))[:3] == (255, 255, 255) for y in range(83)))
+    check("well away from the arrow, not in its colour", not any(im.getpixel((x, y))[3] for x in range(139, 164) for y in range(83)) and im.getpixel((165, 76))[3] == 255)
+    check("the bar gets shorter", bars == sorted(bars, reverse=True) and len(set(bars)) == 5, bars)
+    for m, s, c, what in ((900, 400, (0xFF, 0xC0, 0x20), "slow"), (900, 900, (0xFF, 0x40, 0x30), "very slow"), (900, 120, (0x40, 0xF0, 0xE0), "it flows again")): far(m, s); advance(3000); before = inks(hud_file()); advance(5500); check("the traffic, %s: the colour, after some seconds" % what, inks(hud_file()) == {c} != before, (before, inks(hud_file())))
+    t = now; g = Fdb.shown["picture"]; turn(7, "B"); far(300)
+    while Fdb.shown["road"] != "B" and now - t < 5000: advance(100)
+    check("the next turn is there after less than 2 s", now - t < 2000, now - t); advance(2500); check("the car's pictures of the driver display are as they were", all(bytes(Fdb.files[a]) == Fdb.png(k, 0, 96, 110, 0x900) for s in Fdb.slots.values() for k, a in s["files"].items() if k not in (10, 13))); check("the old ones are dropped", len(Fdb.slots) == 1, Fdb.slots)
+    p.message(9, 0x8004, pb((1, "R"), (2, 2), (3, 13), (5, 2), (6, 270))); advance(3000); hud_file().save(os.path.join(OUT_HUD, "round.png")); emit("command(int,int)", 32, 2); advance(3000); check("the test picture", (0xFF, 0x30, 0x30) in inks(hud_file())); hud_file().save(os.path.join(OUT_HUD, "test.png"))
+    emit("command(int,int)", 32, 0); n = len(Fdb.writes); advance(3000); check("the car's arrow again", inks(hud_file()) == {(255, 255, 255)} and len(Fdb.writes) == n); emit("command(int,int)", 32, 1); advance(2500)
+    turn(42, "Home"); far(1800); advance(2500); check("no more turns up to the end: straight on", Fdb.shown["glyph"] and Fdb.shown["glyph"]["route"] == 0 and Fdb.shown["road"] == "Home", Fdb.shown); far(30); advance(2500); check("there: the side it is on", Fdb.shown["glyph"]["route"] == 2 and Fdb.shown["far"] == "30 m", Fdb.shown); turn(41, "Home"); far(30); advance(2500); check("on the left", Fdb.shown["glyph"]["route"] == 14, Fdb.shown)
+    Fdb.lossy = True; Fdb.writes = []; turn(8, "C"); advance(3500); check("a write that is not kept: the car's own is put back, and stays from then on", len(Fdb.writes) == 2 and inks(hud_file()) == {(255, 255, 255)} and "the car's own is back" in the_log(), (Fdb.writes, inks(hud_file())))
+    turn(7, "D"); advance(3000); check("and it is not tried again", len(Fdb.writes) == 2); unplug(); advance(4000); check("nothing flashed", not Fdb.flashes and not Fdb.wrong and not Fdb.shown, Fdb.flashes)
+
+
+def story_167():
+    """the song on the head-up display"""
+    p = queue_on(); say = lambda title, who="Band": p.message(10, 0x8003, pb((1, title), (2, who), (3, "Album"))); play = lambda on: p.message(10, 0x8001, pb((1, 2 if on else 3), (2, "App"), (3, 12)))
+    say("\u6b4c"); play(True); advance(4000); check("off as it comes: nothing", not Fdb.shown and not Fdb.at); emit("command(int,int)", 33, 1); advance(4000); f = Fdb.shown
+    check("no route: the song alone, on the head-up display only", f and f["line"] == "\u266a \u6b4c / Band" and not f["picture"] and not f["next"] and not f["far"] and not f["road"], ascii(f))
+    say("next line"); advance(800); check("another title at once", Fdb.shown["line"] == "\u266a next line", ascii(Fdb.shown)); advance(2500); check("then the rest of it", Fdb.shown["line"] == "\u266a Band", ascii(Fdb.shown)); play(False); advance(2000); check("a short pause: it stays", Fdb.shown); advance(4000); check("paused: nothing any more", not Fdb.shown); play(True); advance(1500); check("on again", Fdb.shown)
+    p.message(9, 0x8003, pb((1, 1))); far = lambda m: p.message(9, 0x8007, pb((1, pb((1, pb((1, m), (2, str(m)), (3, 1))), (2, 30))))); p.message(9, 0x8006, pb((1, pb((1, pb((1, 8))), (2, pb((1, "Road"))))))); far(900); lines = []
+    for _ in range(200): advance(200); lines.append(Fdb.shown["line"])
+    n = sum("\u266a" in x for x in lines) / 200; check("on a route by turns", 0.3 < n < 0.7 and "900 m Road" in lines and Fdb.shown["glyph"] and Fdb.shown["road"] == "Road" and Fdb.shown["far"] == "900 m", (n, Fdb.shown))
+    far(250); advance(1000); lines = []
+    for _ in range(120): advance(200); lines.append(Fdb.shown["line"])
+    check("near the turn only the turn", set(lines) == {"250 m Road"}, set(lines)); say("third"); advance(800); check("but a new title for a moment", "third" in Fdb.shown["line"]); far(100); advance(600); check("not close to it", Fdb.shown["line"] == "100 m Road", Fdb.shown)
+    p.message(9, 0x8003, pb((1, 2))); advance(5000); f = Fdb.shown; check("the route ends: the song alone, without the arrow", f and f["line"] in ("\u266a third / Band", "\u266a third", "\u266a Band") and not f["picture"] and not f["road"], ascii(f)); emit("command(int,int)", 33, 0); advance(1500); check("switched off", not Fdb.shown)
+    check("no title is in the log", "next line" not in the_log() and "third" not in the_log()); unplug(); advance(3000); check("nothing flashed", not Fdb.flashes and not Fdb.wrong, Fdb.flashes)
+
+
+def story_177():
+    """the words of a song on the head-up display"""
+    import json, subprocess
+    os.makedirs(DATA, exist_ok=True); exe = shutil.which("openssl") or os.path.join(os.path.dirname(os.path.dirname(shutil.which("git"))), "usr", "bin", "openssl.exe")
+    for k in ("words", "stranger"): subprocess.check_call([exe, "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-keyout", k + ".key", "-out", k + ".pem", "-subj", "/CN=" + k, "-addext", "subjectAltName=DNS:lrclib.net", "-not_before", "20260101000000Z", "-not_after", "20300101000000Z"], cwd=DATA, env=dict(os.environ, MSYS_NO_PATHCONV="1"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    os.makedirs(real(APP), exist_ok=True); roots = os.path.join(real(APP), "lyrics-roots.pem"); shutil.copy(os.path.join(HERE, "assets", "lyrics-roots.pem"), roots); open(roots, "a").write(open(os.path.join(DATA, "words.pem")).read())
+    LONG = "\u591c\u306e\u8857\u3092\u6b69\u3044\u3066\u3044\u308b\u3068\u541b\u306e\u58f0"; lrc = "[ti:x]\n[00:04.00]first \"line\"\n[00:08.50] %s\n[00:14.00]\n[00:20.00][00:30.00]again\n[00:24.00]<00:24.10>word <00:25.00>by word\n" % LONG
+    one = lambda t, d, l: dict(id=1, trackName=t, duration=d, plainLyrics="no \\ \"syncedLyrics\": \"[00:01.00]trap\"", syncedLyrics=l); found = {}
+    def answer(path, q):
+        if path == "/api/get" and q["track_name"] == "\u6b4c & A?": return 200, json.dumps(one("x", 200.0, lrc))
+        if path == "/api/search" and q["track_name"] == "Tune": return 200, json.dumps([one("a", 260, "[00:01.00]too long"), one("b", 201.4, "[00:01.00]\U0001f600 this one"), one("c", 203, "[00:01.00]not this"), one("d", 200, None)], ensure_ascii=False)
+        return 404, '{"code":404,"name":"TrackNotFound"}'
+    Words.here, Words.answer = True, answer; p = queue_on(); at = [0]
+    def say(title, who="Band", length=200): p.message(10, 0x8003, pb((1, title), (2, who), (3, "Album"), (6, length)))
+    def play(frm, seconds, on=True):                       # as the phone: once a second; what was shown at which moment
+        got = []
+        for s in range(frm, frm + seconds):
+            p.message(10, 0x8001, pb((1, 2 if on else 3), (2, "App"), (3, s)))
+            for k in range(5): advance(200); got.append((s + k / 5, Fdb.shown and Fdb.shown["line"]))
+        return got
+    emit("command(int,int)", 33, 1); say("\u6b4c & A?"); play(0, 5); check("with the title alone nobody is asked", not Words.asked and Fdb.shown["line"].startswith("\u266a"), Words.asked)
+    emit("command(int,int)", 33, 2); say("\u6b4c & A?"); x = play(0, 32); lines = [l for _, l in x]; check("asked once, for the title, who plays it and how long it is", Words.asked == [("/api/get", dict(track_name="\u6b4c & A?", artist_name="Band", duration="200"))], Words.asked)
+    check("nothing else goes there", Words.head.lower().count("\r\n") == 6 and "volvo" not in Words.head.lower() and "Album" not in Words.head, Words.head)
+    when = lambda l, y=None: [t for t, z in (y or x) if z == l]; f = when('first "line"'); check("a line when it is sung", f and 3 <= f[0] <= 4.8 and 7.4 <= f[-1] <= 9.2, f)
+    parts = list(dict.fromkeys(l for t, l in x if 9.6 < t < 13)); check("a long one in parts, all of it", len(parts) == 2 and "".join(parts) == LONG, ascii(parts)); check("while nobody sings the title", any(l and l.startswith("\u266a") for t, l in x if 15 < t < 19), ascii([l for t, l in x if 15 < t < 19]))
+    check("a line that comes twice, and one with the times of its words", when("again")[0] < 21 and when("again")[-1] > 30 and when("word by word"), ascii(set(lines))); check("nothing from the other fields", not any("trap" in (l or "") for l in lines))
+    x = play(8, 3); check("the song is put back: the line of that place", {l for _, l in x} == set(parts), ascii(x)); play(11, 1, False); advance(6000); check("paused: nothing any more", not Fdb.shown, Fdb.shown)
+    p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8006, pb((1, pb((1, pb((1, 8))), (2, pb((1, "Road"))))))); p.message(9, 0x8007, pb((1, pb((1, pb((1, 900), (2, "900"), (3, 1))), (2, 90))))); x = play(3, 14); check("on a route the turn and the title, as before", {l for _, l in x[10:]} <= {"900 m Road", "\u266a \u6b4c & A?", "\u266a \u6b4c & A? /", "\u266a Band", "\u266a \u6b4c & A? / Band"} | {l for _, l in x if l and l.startswith("\u266a")} and "900 m Road" in {l for _, l in x}, ascii({l for _, l in x}))
+    p.message(9, 0x8003, pb((1, 2))); play(12, 6); n = len(Words.asked); say("Tune (Official Video)", "Band - Topic"); x = play(0, 14); check("not under that name: the search, without what was added", Words.asked[n:] == [("/api/get", dict(track_name="Tune (Official Video)", artist_name="Band - Topic", duration="200")), ("/api/search", dict(track_name="Tune", artist_name="Band"))], Words.asked[n:])
+    say("Tune (Official Video)", "Band - Topic"); check("of what is found the one of that length", "\U0001f600 this one" in {l for _, l in play(1, 6)}, ascii(Fdb.shown))
+    n = len(Words.asked); say("Unknown"); x = play(0, 12); check("no words: the title as before, and nobody is asked again", len(Words.asked) - n == 2 and "none are known" in the_log() and any("Unknown" in (l or "") for _, l in x), Words.asked[n:]); play(12, 25); check("  nor later", len(Words.asked) - n == 2)
+    Words.reachable = False; n = len(Words.asked); say("\u6b4c & A?"); x = play(0, 10); check("no internet: the title", len(Words.asked) == n and all(l and l.startswith("\u266a") for _, l in x[8:]) and "not reached, error 11001" in the_log(), ascii(x[-3:])); Words.reachable = True; x = play(0, 32); check("it is there again: the words", when("again", x), ascii({l for _, l in x}))
+    Words.trusted = False; n = len(Words.asked); say("\u6b4c & A?", "Other"); play(0, 8); check("a server that nobody vouches for is told nothing", len(Words.asked) == n and "TLS error 62" in the_log(), [l for l in the_log().splitlines() if "[lyrics]" in l]); Words.trusted = True
+    Words.cut = 40; say("\u6b4c & A?", "Cut"); play(0, 30); check("half an answer is none", "not whole" in the_log() and not any(l == "again" for _, l in play(20, 3))); Words.cut = 0
+    Words.need = True; say("\u6b4c & A?", "Asked"); x = play(0, 32); play(0, 32); check("a unit that wants the address registered", "https://lrclib.net:443/" in Air.urls and Words.asked[-1][1]["artist_name"] == "Asked", Air.urls)
+    log = the_log(); check("neither titles nor words in the log", not any(w in log for w in ("first", "again", "Tune", "Unknown", "\u6b4c")) and "[lyrics] 5 lines" in log or "[lyrics] 6 lines" in log, [l for l in log.splitlines() if "[lyrics]" in l]); emit("command(int,int)", 33, 0); play(0, 5); check("switched off", not Fdb.shown); unplug(); advance(3000); check("nothing flashed", not Fdb.flashes and not Fdb.wrong, Fdb.flashes)
+
+
+def story_168():
+    """when the end is reached, on the head-up display"""
+    p = queue_on(); far = lambda m, *end: p.message(9, 0x8007, pb((1, pb((1, pb((1, m), (2, str(m)), (3, 1))), (2, 30))), *end)); end = lambda at, s: (2, pb((1, pb((1, 4242), (2, "4.2"), (3, 3))), (2, at), (3, s)))
+    p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8006, pb((1, pb((1, pb((1, 8))), (2, pb((1, "Road"))))))); far(900, end("16:13", 873)); advance(5000)
+    def lines(n=200):
+        got = []
+        for _ in range(n): advance(200); got.append(Fdb.shown["line"])
+        return got
+    x = lines(); n = x.count("16:13 / 15 min") / len(x); check("by turns with the turn, in two parts, on as it comes", 0.15 < n < 0.35 and set(x) == {"16:13 / 15 min", "4.2 km", "900 m Road"} and Fdb.shown["glyph"] and Fdb.shown["far"] == "900 m", (n, set(x)))
+    far(900, end("18:40", 7300)); check("hours", {"18:40", "2 h 2 min", "4.2 km"} <= set(lines())); far(200, end("18:40", 7000)); advance(500); check("near the turn only the turn", set(lines()) == {"200 m Road"}); far(900); advance(500)
+    step = lambda k, s: p.message(9, 0x8006, pb((1, pb((1, pb((1, k))), (2, pb((1, s))))))); step(1, "Head east"); far(0, end("18:40", 7000)); advance(5000); x = lines(); check("not set off yet, 0 m to go straight on: there too", {"18:40", "1 h 57 min"} <= set(x) and "0 m Head east" in x, set(x))
+    step(8, "Road"); far(0, end("18:40", 7000)); advance(5000); check("0 m to a real turn: only the turn", set(lines()) == {"0 m Road"}); far(900, end("18:40", 7000)); advance(5000)
+    p.message(10, 0x8003, pb((1, "Song"), (2, "Band"), (3, "Album"))); p.message(10, 0x8001, pb((1, 2), (2, "App"), (3, 12))); emit("command(int,int)", 33, 1); advance(8000); x = lines(); check("with the song: all three by turns", {"18:40", "1 h 57 min", "4.2 km", "\u266a Song / Band", "900 m Road"} == set(x), set(x))
+    emit("command(int,int)", 34, 0); emit("command(int,int)", 33, 0); advance(500); check("switched off, and kept", set(lines()) == {"900 m Road"} and "hud_arrival = 0" in open(os.path.join(DATA, "settings.txt")).read()); check("nothing flashed", not Fdb.flashes and not Fdb.wrong); unplug(); advance(2500)
+
+
+def story_174():
+    """our own pictures: the junction, all of them one after the other, and the time of day"""
+    memory_on(); p = queue_on(); lane = lambda t: (3, b"".join(pb((1, pb((1, abs(s)), *([(2, 1)] if s < 0 else [])))) for s in t)); emit("command(int,int)", 32, 1); ROAD = (0x5C, 0x6C, 0x7C)
+    def step(kind, *ls): p.message(9, 0x8006, pb((1, pb((1, pb((1, kind))), (2, pb((1, "Road"))), *map(lane, ls))))); p.message(9, 0x8007, pb((1, pb((1, pb((1, 900), (2, "900"), (3, 1))), (2, 90))))); advance(3500); im = hud_file(); im.save(os.path.join(OUT_HUD, "road%d-%d.png" % (kind, len(ls)))); return im
+    p.message(9, 0x8003, pb((1, 1))); a, b, c, d = step(8), step(8, (1,), (1, -5)), step(8, (-5,), (-5,)), step(7, (-4,), (1,), (5,)); dim = lambda im, x0, y0, x1, y1: sum(im.getpixel((x, y))[:3] == ROAD for x in range(x0, x1) for y in range(y0, y1))
+    check("without lanes only the arrow; with them the roads they lead into, in grey", ROAD not in inks(a) and ROAD in inks(b) and ROAD in inks(d), (inks(a), inks(b))); check("lanes that all go one way tell of no other road", ROAD not in inks(c), inks(c))
+    check("straight on is there, and to the left, where no lane goes, nothing", dim(b, 85, 0, 110, 25) > 100 and not dim(b, 55, 25, 78, 60) and dim(d, 85, 0, 110, 25) > 100 and dim(d, 116, 25, 140, 60) > 100, (dim(b, 85, 0, 110, 25), dim(b, 55, 25, 78, 60)))
+    p.message(9, 0x8003, pb((1, 2))); advance(5000); check("the route ends", not Fdb.shown); emit("command(int,int)", 32, 2); seen, pics = [], []
+    for k in range(8): advance(5600 if not k else 7000); f = Fdb.shown; seen.append(f and f["road"]); im = hud_file() if f and f["glyph"] else None; pics.append(im and im.tobytes()); im and im.save(os.path.join(OUT_HUD, "tour%d.png" % (k + 1)))
+    check("all of them without a route, each with the word that it is a test", seen == ["Test %d/8" % (k + 1) for k in range(8)] and None not in pics and len(set(pics)) == 8, (seen, len(set(pics)))); advance(6000); check("then it is ours, kept, and nothing is shown", props["hudPicture"] == 1 and not Fdb.shown and "hud_picture = 1" in open(os.path.join(DATA, "settings.txt")).read(), (props["hudPicture"], Fdb.shown))
+    emit("command(int,int)", 32, 2); advance(4000); tell_car(2, 3, 1, who=Car.hu); advance(1500); check("the car drives off: no test any more", props["hudPicture"] == 1 and not Fdb.shown, (props["hudPicture"], Fdb.shown)); tell_car(2, 1, 0, who=Car.hu)
+    p.message(9, 0x8006, pb((1, pb((1, pb((1, 1))), (2, pb((1, "Head east"))))))); p.message(9, 0x8007, pb((1, pb((1, pb((2, "0"), (3, 1))))))); advance(3500); im = hud_file(); check("not set off yet: no bar", im and not any(im.getpixel((x, y))[3] for x in range(145, 194) for y in range(83)))
+    step(8); emit("command(int,int)", 35, 1); lines = []
+    for _ in range(110): advance(200); lines.append(Fdb.shown["line"])
+    import re; n = sum(bool(re.fullmatch(r"\d+:\d\d", x)) for x in lines) / len(lines); check("the time of day now and then", 0.1 < n < 0.6 and "900 m Road" in lines and "hud_clock = 1" in open(os.path.join(DATA, "settings.txt")).read(), (n, set(lines)))
+    tell_car(2, 3, 1, who=Car.hu); advance(1000); globals().__setitem__("now", now + 2 * 3600 * 1000 + 300000); advance(24000); lines = []
+    for _ in range(110): advance(200); lines.append(Fdb.shown["line"])
+    check("after two hours how long one has driven", any(re.fullmatch(r"2 h \d+ min", x) for x in lines) and "without a break" in lines, set(lines))
+    check("nothing flashed", not Fdb.flashes and not Fdb.wrong, Fdb.flashes); unplug(); advance(2500)
+
+
+def story_175():
+    """long names on the head-up display come in parts; and a unit that restarted just after a picture of ours"""
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "hud.laid"), "w").close(); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("hud_picture = 1\r\n"); memory_on(); p = queue_on(); laid = lambda: os.path.exists(os.path.join(DATA, "hud.laid"))
+    def step(road, m=900): p.message(9, 0x8006, pb((1, pb((1, pb((1, 8))), (2, pb((1, road))))))); p.message(9, 0x8007, pb((1, pb((1, pb((1, m), (2, str(m)), (3, 1))), (2, 90)))))
+    def parts(n=60):
+        got = []
+        for _ in range(n): advance(200); x = Fdb.shown["line"]; got.append(x) if not got or got[-1] != x else None
+        return got
+    p.message(9, 0x8003, pb((1, 1))); step("Road"); advance(5000); check("the car's arrow after such a restart, kept and said", not Fdb.writes and props["hudPicture"] == 0 and "hud_picture = 0" in open(os.path.join(DATA, "settings.txt")).read() and "ended just after a picture of ours" in the_log() and not laid(), (Fdb.writes, props["hudPicture"]))
+    wide_ = lambda x: sum(2 if ord(c) >= 0x1100 else 1 for c in x)
+    for road, m in (("\u9996\u90fd\u9ad8\u901f3\u53f7\u6e0b\u8c37\u7dda \u6c60\u5c3b\u5927\u6a4b\u65b9\u9762", 900), ("Burgemeester van Leeuwenlaan towards Amsterdam", 200), ("A" * 50, 1200)):
+        step(road, m); advance(5000); x = parts(); head = "%d m " % m; check("%d letters in parts, each with how far it is, none too long" % len(road), len(set(x)) > 1 and all(l.startswith(head) and wide_(l) <= 16 for l in x) and sorted("".join(dict.fromkeys(l[len(head):] for l in x)).replace(" ", "")) == sorted(road.replace(" ", "")) if road[0] != "A" else all(wide_(l) <= 16 for l in x), ascii(x))
+        check("the driver display has it whole", Fdb.shown["road"] == road[:63], ascii(Fdb.shown))
+    emit("command(int,int)", 32, 1); step("Other", 900); n = 0
+    while not Fdb.writes and n < 50: advance(100); n += 1
+    check("a word on the disk while a picture of ours is new", Fdb.writes and laid()); advance(4500); check("and then no more", not laid() and Fdb.shown["glyph"]); check("nothing flashed", not Fdb.flashes and not Fdb.wrong, Fdb.flashes); unplug(); advance(4000); check("none is left at the end", not laid())
+
+
+def story_176():
+    """the live map with the turn in the driver display's own place: the car writes over the lower rows, so the phone is told to keep out of them"""
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("live_map_area = 2\r\nlive_map_edge_bottom = 40\r\n"); start(); place(4); advance(2500); emit("command(int,int)", 12, 3)
+    def covered():
+        q = new_phone(); plug(q); assert session(q); advance(500)
+        a = next(dict(unpb(m[1])) for m in unpb(dict(unpb(one(q.services[11][1], 4)))[11]) if m[0] == 3); unplug(); advance(2500); return a.get(1, 0), a.get(2, 0)
+    a = covered(); check("without it the number from the file holds", a == (140, 40), a); emit("command(int,int)", 29, 1); a = covered(); check("with it at least as many rows as the car covers", a == (140, 132), a)
+    emit("command(int,int)", 18, 3); a = covered(); check("a display of one's own measures is left as it is said to be", a[1] == 0, a); emit("command(int,int)", 18, 0); emit("command(int,int)", 29, 0); a = covered(); check("off again: as it was", a == (140, 72), a)
+
+
+def story_165():
+    """our own picture: another DIMManager is not written into; one that ends after it switches it off"""
+    memory_on(False); p = queue_on(); emit("command(int,int)", 32, 1); p.message(9, 0x8004, pb((1, "X"), (2, 1), (3, 4))); advance(8000)
+    check("a program that is not known: the car's arrow, after its time", Fdb.shown and Fdb.shown["glyph"] and not Fdb.writes and "not the one that is known" in the_log(), Fdb.shown); unplug(); advance(2500)
+
+
+def story_172():
+    """our own picture: parts of DIMManager's code are not in the memory yet; or never"""
+    memory_on(); Fdb.missing = {0x11000: 1, 0x40000: 2, 0x93000: 2}; p = queue_on(); emit("command(int,int)", 32, 1); p.message(9, 0x8004, pb((1, "X"), (2, 1), (3, 4))); advance(8000)
+    check("the car's arrow meanwhile, nothing is written, and it is said what is missing", Fdb.shown["glyph"] and not Fdb.writes and "3 of 131 parts cannot be read" in the_log(), Fdb.writes)
+    p.message(9, 0x8004, pb((1, "Y"), (2, 2), (3, 4))); advance(3000); im = hud_file(); check("then the arrow is ours", im and inks(im) == {(0x40, 0xF0, 0xE0)}, im and inks(im)); check("as soon as all of it was there", not Fdb.missing and "DIMManager's code: 6b0dacab" in the_log(), Fdb.missing); unplug(); advance(2500)
+
+
+def story_173():
+    """our own picture: a part of DIMManager's code can never be read"""
+    memory_on(); Fdb.missing = {0x40000: 10 ** 9}; p = queue_on(); emit("command(int,int)", 32, 1)
+    for k in range(40): p.message(9, 0x8004, pb((1, "X%d" % k), (2, 1 + k % 2), (3, 4))); advance(4000)
+    check("the car's arrow stays, nothing is written, and it is given up", Fdb.shown["glyph"] and not Fdb.writes and "they are left alone" in the_log() and 10 ** 9 - Fdb.missing[0x40000] < 25, (Fdb.writes, Fdb.missing)); unplug(); advance(2500)
+
+
+def story_166():
+    """DIMManager takes no more calls after our picture"""
+    memory_on(); p = queue_on(); emit("command(int,int)", 32, 1); p.message(9, 0x8004, pb((1, "X"), (2, 1), (3, 4))); advance(6000); check("ours", Fdb.writes); Fdb.takes = False; advance(9000)
+    check("switched off by itself, and kept", props["hudPicture"] == 0 and "hud_picture = 0" in open(os.path.join(DATA, "settings.txt")).read() and "it is the car's arrow again" in the_log()); unplug(); advance(2500)
+
+
+def story_163():
+    """a unit without that queue"""
+    Fdb.here = False; p = queue_on(4); p.message(9, 0x8004, pb((1, "X"), (2, 1), (3, 4))); advance(8000); check("said so, once, and nothing is touched", the_log().count("queue is not there") == 1 and not Fdb.at and not Hud.loads and not hud_mark(), [l for l in the_log().splitlines() if "[hud]" in l]); unplug(); advance(2500)
+
+
 def story_155():
     """a helper from before is in DIMManager already"""
-    hud_on(); Hud.kind = 2; Hud.at = alloc(4096); Hud.runs = True; w32(Hud.at, 0x48554431, 9 if CPU == "A15" else 1); start(); place(4); every.append(Hud.live)
+    hud_on(); Hud.kind = 2; Hud.at = alloc(4096); Hud.runs = True; w32(Hud.at, 0x48554431, 9 if CPU == "A15" else 3); start(); place(4); every.append(Hud.live)
     p = new_phone(); plug(p); check("a picture", session(p)); p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); advance(6000)
     if CPU == "A15": check("of another version: no second one beside it, and it is told nothing", not Hud.loads and not Hud.turn()["active"] and "another version (9)" in the_log())
     else: check("of this version: it is used as it is", not Hud.loads and Hud.turn()["active"] == 1 and "the helper is there already" in the_log(), Hud.turn())

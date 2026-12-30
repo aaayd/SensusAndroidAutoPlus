@@ -6,13 +6,15 @@ t = time.time()
 first = subprocess.run([sys.executable, os.path.join(HERE, "tests", "core_test.py")], capture_output=True, text=True, errors="replace")     # it makes the certificates the others use
 jobs = {"core": first}
 if subprocess.call([sys.executable, os.path.join(HERE, "build.py"), "test"], stdout=subprocess.DEVNULL): sys.exit("the program for the test of the map cannot be built")
-STORIES = [*range(1, 49), *range(101, 121), *range(132, 160)]                  # from 101 on: an IHU 3.0, the service, and what a 3.2 has from them
+STORIES = [*range(1, 49), *range(101, 121), *range(132, 178)]                  # from 101 on: an IHU 3.0, the service, and what a 3.2 has from them
 run = {"%s story %d" % (cpu, i): [os.path.join(HERE, "tests", "emulate.py"), str(i)] for cpu in ("A9", "A15") for i in STORIES}
 run["page"] = [os.path.join(HERE, "tests", "page.py")]
 run["bands"] = [os.path.join(HERE, "tests", "bands.py")]
 run["3.0 picture"] = [os.path.join(HERE, "tests", "graph30.py")]
 run["page on 5.1"] = [os.path.join(HERE, "tests", "page51.py")]
 run["surface"] = [os.path.join(HERE, "tests", "clusterout.py")]
+run["head-up display"] = [os.path.join(HERE, "tests", "hudhelper.py")]
+run["png"] = [os.path.join(HERE, "tests", "png.py")]
 run["other writing"] = [os.path.join(HERE, "tests", "words.py")]
 run["letters"] = [os.path.join(HERE, "tests", "letters_test.py")]
 run["map thread"] = [os.path.join(HERE, "tests", "cluster_test.py")]

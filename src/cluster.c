@@ -82,11 +82,12 @@ int cluster_turn(void)                                 /* our own sign, when the
   static int told, played;
   static u32 art[SONG_ART * SONG_ART], number;
   session_ui(&u);
-  char far[80] = "";
+  char far[80] = "", end[80] = "", left[24] = "";
   int alone = g_set.song_alone && g_set.map_song, on = u.guiding && session_turn_ours() && !alone;
   strip_alone(alone);
   if (on) ui_far(far, sizeof far, &u);
-  int w = strip_set(on ? u.sign : 0, on ? car_sign(u.sign) : 0, on ? u.exit_angle : 0, far, on ? u.turn : "", on ? u.lanes : "", g_set.card_transparency);
+  if (on && (u.to_end || u.arrival[0] || u.left[0])) { if (u.to_end) ui_minutes(left, sizeof left, u.to_end); fmt(end, sizeof end, "%s|%s|%s", left, u.left, u.arrival); }
+  int w = strip_set(on ? u.sign : 0, on ? car_sign(u.sign) : 0, on ? u.exit_angle : 0, far, on ? u.turn : "", on ? u.lanes : "", end, g_set.card_transparency);
   if (w && !told) { told = 1; LOG("[cluster] the next turn is shown by us, over the map"); }
   int song = g_set.map_song && (alone || session_song_fits());
   strip_light(session_map_light());

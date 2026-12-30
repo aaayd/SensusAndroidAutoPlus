@@ -4,6 +4,7 @@ import QtQuick 2.0
 Item {
     id: me
     property string name: ""
+    property string hint: ""                       // small, below the name
     property variant values: []
     property variant texts: []
     property int now: 0
@@ -13,7 +14,8 @@ Item {
     onNowChanged: look()
     onValuesChanged: look()
     height: 80
-    Text { x: 24; height: parent.height; verticalAlignment: Text.AlignVCenter; text: me.name; color: plane.ink; font.pixelSize: 27 }
+    Text { x: 24; height: parent.height - (me.hint ? 26 : 0); verticalAlignment: Text.AlignVCenter; text: me.name; color: plane.ink; font.pixelSize: 27 }
+    Text { visible: me.hint !== ""; x: 24; y: parent.height / 2 + 8; text: me.hint; color: plane.soft; font.pixelSize: 19 }
     Rectangle {
         id: frame
         property real part: (width - 8) / Math.max(1, me.values.length)

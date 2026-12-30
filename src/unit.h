@@ -80,11 +80,16 @@ typedef struct {
   int hud_guidance;                                    /* 1: the next turn on the head-up display and in the driver display's own place for it (hud.c), in a car that has a head-up display. Off as it comes */
   int car_position;                                    /* 1: the phone is offered the position from the car's own GPS (an IHU 3.2). 0, as it comes: the phone uses its own */
   int live_touch;                                      /* 1: a test. The phone is told that the driver display takes fingers, and Map zoom on the settings page sends a pinch. settings.txt only */
+  int hud_library;                                     /* 1: the head-up display of an IHU 3.2 by the library inside DIMManager (hud/helper.c), as on a 3.0, and not over its queue (hudqueue.c). settings.txt only */
+  int hud_arrival;                                     /* 1: when the end is reached, now and then on the head-up display, far from a turn. On as it comes */
+  int hud_song;                                        /* 1: the song on the head-up display of an IHU 3.2: without a route all the time, on a route now and then, far from a turn. 2: without a route its words as well, line by line; for them the title and the artist go to lrclib.net */
+  int hud_picture;                                     /* On an IHU 3.2: 1 our own picture in the place of the car's arrow, with how far it is (hudmem.c), 2 a tour of all of them, for a parked car, after which it is 1. With hud_library, 1: a test, with hud_guidance. A picture of ours is on the head-up display in the place of the car's arrow (hudpic.c). Only parked: it shows no turn. settings.txt only */
+  int hud_clock;                                       /* 1: now and then the time of day on the head-up display, and after two hours how long one has driven without a break */
 } settings;
 extern settings g_set;
 void settings_load(void);
 void settings_save(void);
-extern volatile u32 settings_taken;                    /* how often settings came from a stick */
+extern volatile u32 settings_taken;                    /* how often settings came from a stick, or were changed by the app itself: the page shows them anew */
 int settings_text(const char *text, u32 n);            /* takes over what is in it; how many lines were understood */
 
 /* ---- usb.c ---- */
@@ -103,6 +108,10 @@ int net_open(void);
 int net_read(u8 *p, int cap, u32 ms);
 int net_write(const u8 *p, int len);
 void net_close(void);
+u32 net_dial(const char *host, int port, u32 ms, int *why);      /* a server on the internet, 0xFFFFFFFF: not reached */
+int net_get(u32 s, u8 *p, int cap, u32 ms);
+int net_put(u32 s, const u8 *p, int len, u32 ms);
+void net_shut(u32 s);
 
 /* ---- session.c: the protocol core and everything it is connected to ---- */
 void session_start(void);                              /* once */
@@ -124,6 +133,7 @@ void session_video_done(int frames);
 void session_audio_focus(int state, int by_itself);
 void session_mic(const short *pcm, int samples);
 void session_driving(int restricted);
+int session_restricted(void);                           /* 1: the car drives, as far as it says so */
 void session_night(int night);
 void session_location(int lat_e7, int lon_e7);         /* where the car is, in degrees x 10^7 */
 void session_key(int code);                            /* down and up */
@@ -155,9 +165,12 @@ void session_screen(int ours);                         /* the picture can be see
 void session_part(int part);                           /* how much of its height, from the top, in 1/10000: the small view is wide, and the phone is asked to fit into it */
 
 enum { ID_GOOD = 1, ID_UNUSABLE, ID_MISSING };         /* 0: not looked yet */
-typedef struct { int stage, video_bad, connected, projecting, stock_app, identity, sign, guiding, playing, exit, exit_angle;      /* exit: of the roundabout, 0: none. exit_angle: the angle its exit is drawn at, 1..360, the phone's; 0: it gave none, and then no exit is named or drawn */
-                 char head[80], detail[260], turn[170], distance[60], title[170], artist[170], album[170], phone[120], lanes[64]; } ui_state;
+typedef struct { int to_end /* seconds to the end of the route, 0: not known */, metres /* to the next turn, -1: not known */, seconds /* the same in time, 0: not known */, stage, video_bad, connected, projecting, stock_app, identity, sign, guiding, again, playing, exit, exit_angle, place /* in the song, in ms */, length /* of the song, in seconds, 0: not known */;      /* exit: of the roundabout, 0: none. again: the phone guides again after a pause, and has not named a turn yet. exit_angle: the angle its exit is drawn at, 1..360, the phone's; 0: it gave none, and then no exit is named or drawn */
+                 char head[80], detail[260], turn[170], distance[60], arrival[24], left[24] /* how far it is to the end: "5.7 km" */, title[170], artist[170], album[170], phone[120], lanes[64]; } ui_state;
 void session_ui(ui_state *u);
+int lyrics_line(const ui_state *u, char *to, int cap, int *into, int *lasts);      /* lyrics.c: the line of the song that is sung just now, and since when and for how long, in ms. 0: none. From one thread only */
+void random_bytes(u8 *out, u32 n);
+void ui_minutes(char *to, int cap, int seconds);       /* "13 min", "1 h 5 min", rounded up */
 void ui_far(char *to, int cap, const ui_state *u);     /* how far, and the exit of a roundabout: "350 m, exit 2" */
 void session_plain_sound(const char *why);             /* the AAC cannot be used: plain samples from now on, and the phone is asked once more */
 int session_turn_ours(void);                            /* 1: the phone leaves the next turn out of its map on the driver display, and we show it */
@@ -215,6 +228,7 @@ void mic_open(int on);
 void car_start(void);
 void car_processes(int all);                           /* writes to the log what runs, and looks for the car's own Android Auto */
 extern volatile int car_stock_app;
+int car_module(u32 process, const char *name, u32 *base, u32 *size);      /* 1: that program has it, 0: it has not, -1: not known */
 u32 car_process_id(const char *name);                  /* 0: it does not run, or more than once */
 void *qvi(const char *name);                           /* a function of QtVictoriaIF.dll */
 

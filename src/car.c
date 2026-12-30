@@ -78,6 +78,20 @@ u32 car_process_id(const char *name)
   return many == 1 ? id : 0;
 }
 
+int car_module(u32 process, const char *name, u32 *base, u32 *size)
+{
+  module_entry m;
+  HANDLE (*snap)(DWORD, DWORD) = __atomic_load_n(&snapshot, __ATOMIC_ACQUIRE);
+  int found = 0;
+  if (!snap || !mod_first || !mod_next) return -1;
+  HANDLE h = snap(8, process);
+  if (h == INVALID_HANDLE_VALUE || !h) return -1;
+  m.size = sizeof m;
+  if (mod_first(h, &m)) do { if (alike(m.name, name)) { found = 1; *base = (u32)m.base; *size = m.bytes; } m.size = sizeof m; } while (!found && mod_next(h, &m)); else found = -1;
+  if (snapshot_close) snapshot_close(h); else CloseHandle(h);
+  return found;
+}
+
 static void modules(void)                              /* where our own DLLs lie: a crash gives only an address */
 {
   static module_entry m;

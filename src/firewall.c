@@ -31,14 +31,17 @@ int firewall_permit(int port)                          /* outgoing TCP to this p
   typedef DWORD (*filter_fn)(HANDLE, const fw_filter *, void *, void *);
   static const u32 high[2] = { 0xffffffffu, 0xffffffffu };
   static const wchar_t name[] = L"AAProdigy";
-  static HANDLE engine;                                /* open: the rule is in force */
-  if (engine) return 0;
+  static HANDLE engine;                                /* open: the rules for `ports` are in force */
+  static int ports[4], count;
+  static volatile int busy;                            /* the phone's thread and that of lyrics.c */
+  while (__atomic_exchange_n(&busy, 1, __ATOMIC_ACQUIRE)) Sleep(10);
+  for (int i = 0; i < count; i++) if (ports[i] == port) { __atomic_store_n(&busy, 0, __ATOMIC_RELEASE); return 0; }
   HANDLE d = dll_load("fwpuclnt.dll");
   open_fn open_it = dll_function(d, "FwpmEngineOpen0");
   close_fn close_it = dll_function(d, "FwpmEngineClose0");
   layer_fn add_layer = dll_function(d, "FwpmSubLayerAdd0");
   filter_fn add_rule = dll_function(d, "FwpmFilterAdd0");
-  if (!open_it || !close_it || !add_layer || !add_rule) return -1;
+  if (!open_it || !close_it || !add_layer || !add_rule || count >= 4) { __atomic_store_n(&busy, 0, __ATOMIC_RELEASE); return -1; }
   static fw_session session;
   static fw_sublayer layer;
   static fw_filter rule;
@@ -46,8 +49,8 @@ int firewall_permit(int port)                          /* outgoing TCP to this p
   u32 id[2] = { 0, 0 };
   memset(&session, 0, sizeof session); memset(&layer, 0, sizeof layer); memset(&rule, 0, sizeof rule); memset(when, 0, sizeof when);
   session.name = session.text = name; session.flags = 1;     /* dynamic */
-  DWORD e = open_it(0, 10, 0, &session, &engine);
-  if (e) { engine = 0; LOGE("[net] the firewall cannot be spoken to: %x", e); return (int)e; }
+  DWORD e = engine ? 0 : open_it(0, 10, 0, &session, &engine);
+  if (e) { engine = 0; LOGE("[net] the firewall cannot be spoken to: %x", e); __atomic_store_n(&busy, 0, __ATOMIC_RELEASE); return (int)e; }
   layer.key = OUR_SUBLAYER; layer.name = layer.text = name; layer.weight = 0xffff;
   e = add_layer(engine, &layer, 0);
   if (e == 0x80320009u) e = 0;                         /* there already */
@@ -63,6 +66,8 @@ int firewall_permit(int port)                          /* outgoing TCP to this p
     e = add_rule(engine, &rule, 0, id);
   }
   LOG("[net] leave for connections to port %d: %x (0 is good), rule %u", port, e, id[0]);
-  if (e) { close_it(engine); engine = 0; }
+  if (!e) ports[count++] = port;
+  else if (!count) { close_it(engine); engine = 0; }
+  __atomic_store_n(&busy, 0, __ATOMIC_RELEASE);
   return (int)e;
 }

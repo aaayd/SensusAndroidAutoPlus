@@ -88,3 +88,39 @@ void round_icon(unsigned char *to, int side, int cw, int bearing)
     to[y * N + x] = (unsigned char)(hit * 255 / 9);
   }
 }
+
+void turn_icon(unsigned char *to, int side, int bearing)
+{
+  int S = side * SS, hs = S * 8 / 100, cx = S / 2, back = bearing > 112 && bearing < 248;
+  int dx = isin(bearing), dy = -icos(bearing), cy = back ? S * 16 / 100 : bearing ? S * 52 / 100 : S / 2;
+  if (hs < SS) hs = SS;
+  if (bearing) cx -= dx * (S * (back ? 34 : 18) / 100) / 1024;       /* the way in on the other side, for the arrow to be in the middle */
+  int reach = S * (back ? 40 : 26) / 100, bx = cx + dx * reach / 1024, by = cy + dy * reach / 1024, wide = S * 19 / 100, tip = S * 21 / 100;
+  int head[6] = { bx + dx * tip / 1024, by + dy * tip / 1024, bx - dy * wide / 1024, by + dx * wide / 1024, bx + dy * wide / 1024, by - dx * wide / 1024 };
+  for (int y = 0; y < side; y++) for (int x = 0; x < side; x++) {
+    int n = 0;
+    for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++) {
+      int px = x * SS + 1 + 2 * i, py = y * SS + 1 + 2 * j;
+      n += on_seg(px, py, cx, S * 93 / 100, cx, cy, (ll)hs * hs) || on_seg(px, py, cx, cy, bx, by, (ll)hs * hs) || in_tri(px, py, head);
+    }
+    to[y * side + x] = (unsigned char)(n * 255 / 9);
+  }
+}
+
+void junction_icon(unsigned char *to, unsigned char *road, int side, int arms, int out)
+{
+  int S = side * SS, hs = S * 7 / 100, rs = S * 11 / 100, cx = S / 2, cy = S / 2, dx = isin(out * 45), dy = -icos(out * 45), tip = S * 21 / 100, wide = S * 18 / 100;
+  int bx = cx + dx * (S * 27 / 100) / 1024, by = cy + dy * (S * 27 / 100) / 1024, end[8][2];
+  int head[6] = { bx + dx * tip / 1024, by + dy * tip / 1024, bx - dy * wide / 1024, by + dx * wide / 1024, bx + dy * wide / 1024, by - dx * wide / 1024 };
+  for (int i = 0; i < 8; i++) { end[i][0] = cx + isin(i * 45) * (S * 40 / 100) / 1024; end[i][1] = cy - icos(i * 45) * (S * 40 / 100) / 1024; }
+  for (int y = 0; y < side; y++) for (int x = 0; x < side; x++) {
+    int n = 0, m = 0;
+    for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++) {
+      int px = x * SS + 1 + 2 * i, py = y * SS + 1 + 2 * j, r = on_seg(px, py, cx, S * 88 / 100, cx, cy, (ll)rs * rs);
+      for (int k = 0; k < 8 && !r; k++) r = (arms >> k & 1) && on_seg(px, py, cx, cy, end[k][0], end[k][1], (ll)rs * rs);
+      m += r;
+      n += on_seg(px, py, cx, S * 92 / 100, cx, cy, (ll)hs * hs) || on_seg(px, py, cx, cy, bx, by, (ll)hs * hs) || in_tri(px, py, head);
+    }
+    to[y * side + x] = (unsigned char)(n * 255 / 9); road[y * side + x] = (unsigned char)(m * 255 / 9);
+  }
+}

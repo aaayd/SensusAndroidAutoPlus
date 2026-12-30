@@ -103,8 +103,8 @@ from PySide6.QtCore import QObject  # noqa: E402
 rows = root.findChild(QObject, "settings"); low = rows.mapToScene(QPointF(0, rows.height())).y(); check("all of them are above the bar", low <= 56 + 856 - 100, low)
 
 def rows_of(name): o = root.findChild(QObject, name); view.grabWindow(); return o.mapToScene(QPointF(0, o.height())).y()
-def side(n): tap(*find(("Center screen", "Driver display")[n])); return root.property("side")
-check("two pages, each with the name of its display; the center screen first", root.property("side") == 0 and all(find(n) for n in ("Center screen", "Driver display", "Theme", "Resolution", "Full screen")) and not any(find(n) for n in ("Map", "Music")))
+def side(n): tap(*find(("Center screen", "Driver display", "Head-up display")[n])); return root.property("side")
+check("three pages, each with the name of its display; the center screen first", root.property("side") == 0 and all(find(n) for n in ("Center screen", "Driver display", "Head-up display", "Theme", "Resolution", "Full screen")) and not any(find(n) for n in ("Map", "Music")))
 check("the other one has what the driver display shows, and nothing of the first", side(1) == 1 and all(find(n) for n in ("Map", "Music")) and not any(find(n) for n in ("Theme", "Resolution", "Full screen", "Roundabouts", "Live map")))
 check("and back", side(0) == 0 and find("Theme") is not None)
 # the advanced screen, over a button on the settings
@@ -245,7 +245,11 @@ tap(*find("2400 \u00d7 700")); check("opened again it begins with what is there"
 low = rows_of("advancedRows"); check("with all of it, the advanced screen fits", find("Live map") is not None and low <= 56 + 856, low); shot("2-advanced-all"); check("the names there are whole", all(_whole(n) for n in ("Live map", "Roundabouts"))); root.setProperty("advanced", False)
 put(mapSong=1); low = rows_of("driverRows"); check("with all of it, the driver display's page fits above the bar", low <= 56 + 856 - 100, low); shot("2-driver-all"); put(mapSong=0)
 check("their names are whole", all(_whole(n) for n in ("Turn by turn",)))
-check("the head-up display is off as it comes", root.property("hudGuidance") == 0); commands.clear(); tap(*find("Head-up display")); r = list(commands); commands.clear(); check("switched on: command 29", r == [(29, 1)], r)
+check("the head-up display is off as it comes", root.property("hudGuidance") == 0); r = side(2); commands.clear(); shot("2-headup-off"); check("a page of its own, with nothing else while it is off", r == 2 and find("Next turn") is not None and not any(find(n) for n in ("Map", "Theme", "Song", "Arrow")))
+tap(*find("Next turn")); r = list(commands); commands.clear(); check("switched on: command 29", r == [(29, 1)], r)
+put(hudGuidance=1); low = rows_of("headUpRows"); check("with all of it, the head-up display's page fits above the bar", low <= 56 + 856 - 100, low); shot("2-headup"); put(hudSong=2); check("with the words of a song it says who is asked for them", find("Asks lrclib.net") is not None); shot("2-headup-lyrics"); put(hudSong=0)
+flip("hudArrival"); tap(*find("Lyrics")); flip("hudClock"); tap(*find("Test")); tap(*find("Ours")); check("each of them can be touched", commands == [(34, 0), (33, 2), (35, 1), (32, 2), (32, 1)], commands); commands.clear()
+check("their names are whole there", all(find(n) for n in ("Next turn", "Arrival time", "Song", "Time and breaks", "Head-up display")) and _whole("Arrow")); put(oldUnit=1); view.grabWindow(); check("an IHU 3.0 has the turns only", find("Next turn") is not None and find("Arrow") is None); put(oldUnit=0, hudGuidance=0); side(1)
 c = root.property("turnCard"); root.setProperty("turnCard", 0); put(mapSong=1); low = rows_of("driverRows"); check("and with our turn card and its transparency the page fits too", find("Transparency") is not None and low <= 56 + 856 - 100 - 8, low); shot("2-driver-ours"); root.setProperty("turnCard", c); put(mapSong=0)
 root.setProperty("mapArea", 0); root.setProperty("mapWidth", 0); root.setProperty("mapHeight", 0); shot("2-driver")
 put(map=0, oldUnit=1, connected=1); view.grabWindow(); commands.clear(); flip_maps(); shot("2-settings-weak"); check("an IHU 3.0: a warning first", not commands and ask() == 3 and find("This head unit lacks power") is not None, (commands, ask()))

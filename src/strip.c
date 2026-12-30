@@ -146,19 +146,88 @@ static int lanes_set(const char *t, int from, int end)
   return left;
 }
 
-int strip_set(int sign, const u8 *picture, int angle, const char *distance, const char *road, const char *lanes, int clear)
+/* The small letters at three quarters of their size, ending at `end` */
+static int less_wide(const char *s) { return (length(&road_font, s) * 3 + 3) / 4; }
+static void print_less(const char *s, int end, int y, u32 ink)
+{
+  static u8 line[SMALL_H][STRIP_W * 4 / 3 + 40];
+  int w = less_wide(s);
+  memset(line, 0, sizeof line);
+  for (int x = 0; *s; ) {
+    const u8 *shade;
+    const letter *l = find(&road_font, next_code(&s), &shade);
+    for (int r = 0, k = l->at * 2; r < SMALL_H; r++) for (int i = -1; i < l->step + 1; i++, k++) {
+      u8 v = shade[k >> 1] >> (k & 1) * 4 & 15;
+      if (x + i >= 0 && x + i < (int)sizeof line[0] && v > line[r][x + i]) line[r][x + i] = v;
+    }
+    x += l->step;
+  }
+  for (int r = 0; r < SMALL_H * 3 / 4; r++) for (int i = 0; i < w; i++) {      /* each point from four thirds of a point each way */
+    u32 sum = 0;
+    for (int j = r * 4 / 3; j * 3 < r * 4 + 4 && j < SMALL_H; j++) for (int k = i * 4 / 3; k * 3 < i * 4 + 4 && k < (int)sizeof line[0]; k++) {
+      int top = j * 3 > r * 4 ? j * 3 : r * 4, low = j * 3 + 3 < r * 4 + 4 ? j * 3 + 3 : r * 4 + 4, left = k * 3 > i * 4 ? k * 3 : i * 4, right = k * 3 + 3 < i * 4 + 4 ? k * 3 + 3 : i * 4 + 4;
+      sum += line[j][k] * (u32)((low - top) * (right - left));
+    }
+    lay(end - w + i, y + r, sum + (sum >> 4), ink);
+  }
+}
+
+/* The end of the route, "13 min|5.7 km|20:05" */
+typedef struct { char left[24], far[24], at[24]; } finish;
+static void finish_of(finish *f, const char *t)
+{
+  char *part[3] = { f->left, f->far, f->at };
+  int n = 0, o = 0;
+  f->left[0] = f->far[0] = f->at[0] = 0;
+  for (; *t; t++) if (*t == '|') { if (++n > 2) break; o = 0; } else if (o < 23) part[n][o++] = *t, part[n][o] = 0;
+}
+static void join(char *s, int cap, const char *a, const char *b) { fmt(s, cap, "%s%s%s", a, a[0] && b[0] ? " \xC2\xB7 " : "", b); }
+
+/* On one line, small, between `from` and `end`, at the right. 0: no room for any of it */
+static int end_set(const finish *f, int from, int end, int y)
+{
+  char some[60], s[90];
+  for (int less = 0; less < 3; less++) {               /* all of it; without how far; the time of day alone */
+    join(some, sizeof some, less == 2 ? "" : f->left, less ? "" : f->far);
+    join(s, sizeof s, some, f->at);
+    int w = less_wide(s);
+    if (!s[0] || w > end - from || w > STRIP_W) continue;
+    print_less(s, end, y, SOFT);
+    return 1;
+  }
+  return 0;
+}
+
+/* On two lines, to be read at a glance: when one is there, as large as how far the turn is, and below it how far and how long. Where the second
+ * begins, which is where the street has to end; 0: no room beside how far the turn is, or no time of day */
+static int end_large(const finish *f, int from, int end)
+{
+  enum { MOST = 200 };                                 /* wider than that the street would have too little */
+  char s[60];
+  int w = length(&far_font, f->at);
+  if (!f->at[0] || w > end - from) return 0;
+  join(s, sizeof s, f->far, f->left);
+  int wide = length(&road_font, s), less = wide > MOST;
+  if (less && (wide = less_wide(s)) > MOST) { fmt(s, sizeof s, "%s", f->left); wide = less_wide(s); }
+  print(&far_font, f->at, end - w, 6, end, SOFT);
+  if (!s[0]) return end;
+  if (less) print_less(s, end, 50, SOFT); else print(&road_font, s, end - wide, 46, end, SOFT);
+  return end - wide;
+}
+
+int strip_set(int sign, const u8 *picture, int angle, const char *distance, const char *road, const char *lanes, const char *ends, int clear)
 {
   static int was = -1, was_clear, was_angle;
   static const u8 *was_picture;
-  static char d[80], r[170], l[64];
+  static char d[80], r[170], l[64], e[80];
   int roundy = sign == AA_SIGN_ROUND_LEFT || sign == AA_SIGN_ROUND_RIGHT;
   if (sign < 0 || sign >= AA_SIGNS) sign = 0;
   if (clear < 0 || clear > 100) clear = 0;
   if (!roundy) angle = 0;                                /* only a roundabout turns on the angle */
-  if (!turn_waits && sign == was && clear == was_clear && picture == was_picture && angle == was_angle && str_eq(d, distance) && str_eq(r, road) && str_eq(l, lanes)) return there;
+  if (!turn_waits && sign == was && clear == was_clear && picture == was_picture && angle == was_angle && str_eq(d, distance) && str_eq(r, road) && str_eq(l, lanes) && str_eq(e, ends)) return there;
   int same = there && d[0] && sign == was && picture == was_picture && angle == was_angle && str_eq(r, road);  /* the same turn: how far it is may stay until the new distance is drawn, so that it does not blink */
   was = sign; was_clear = clear; was_picture = picture; was_angle = angle;
-  fmt(l, sizeof l, "%s", lanes);
+  fmt(l, sizeof l, "%s", lanes); fmt(e, sizeof e, "%s", ends);
   fmt(d, sizeof d, "%s", distance); fmt(r, sizeof r, "%s", road);
   there = sign || d[0] || r[0] || l[0];
   turn_waits = 0;
@@ -179,8 +248,15 @@ int strip_set(int sign, const u8 *picture, int angle, const char *distance, cons
   else if (sign) blot(sign_shade + (sign - 1) * SIGN_SIDE * SIGN_SIDE / 2, SIGN_SIDE, SIGN_SIDE, x, (STRIP_H - SIGN_SIDE) / 2, INK);
   if (sign) x += SIGN_SIDE + 16;
   int upto = lanes_set(l, x + (d[0] ? room_for(&far_font, d) + 14 : 0), end), upper = d[0] || upto < end;      /* beside how far it is; both or one of them make the upper line */
+  int after = x + (d[0] ? room_for(&far_font, d) + 14 : 0), large_at = 0;
+  finish f;
+  finish_of(&f, e);
+  if (d[0] && upto == end) large_at = end_large(&f, after, end);
   if (d[0]) turn_waits |= write_line(0, &far_font, d, x, r[0] || upto < end ? 6 : (STRIP_H - LARGE_H) / 2, upto < end ? upto - 6 : end, INK, same);
-  if (r[0]) turn_waits |= write_line(1, &road_font, r, x, upper ? 46 : (STRIP_H - SMALL_H) / 2, end, INK, 0);
+  if (r[0]) turn_waits |= write_line(1, &road_font, r, x, upper ? 46 : (STRIP_H - SMALL_H) / 2, large_at && large_at < end ? large_at - 14 : end, INK, 0);
+  if (e[0] && upper && !large_at) {                    /* small: beside how far the turn is, or, with the lanes there, beside a short street */
+    if (upto < end || !end_set(&f, after, end, r[0] ? 14 : (STRIP_H - SMALL_H * 3 / 4) / 2)) end_set(&f, x + (r[0] ? room_for(&road_font, r) + 14 : 0), end, 52);
+  }
   return 1;
 }
 

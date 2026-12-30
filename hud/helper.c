@@ -44,6 +44,9 @@ static hud_share *share;
 static hud_turn now;                                   /* what the app wants; written only while no event is on its way */
 static int want;
 
+static hud_trace trace = { HUD_TRACE_A, HUD_TRACE_B, HUD_HELPER, 0, 0, 0, 0, 0 };
+static void step(u32 n) { trace.step = n; if (share) share->step = n; }
+
 int ihu_main(void) { return 0; }                       /* for crt0.c, which is in here for memcpy */
 
 /* ---- faults ---- */
@@ -125,7 +128,7 @@ static void set_text(void *string, const wchar_t *t) { CALL(void *(*)(void *, co
 static void set_byte(u32 *o, int at, int v) { ((u8 *)o)[at] = (u8)v; }
 
 /* Which pictures there are of a sign: 1 the driver display's large arrow, 7 its small one, 10 the head-up display's; 4 or 6 the lanes on the one, 9 or 12 on the other */
-typedef struct { u32 cross; int dim_lanes, hud_lanes; hud_turn of; u32 at; } drawn;
+typedef struct { u32 cross; int dim_lanes, hud_lanes; hud_turn of; u32 at, ours; } drawn;      /* ours: which picture of ours is in the place of its arrow on the head-up display, 0: the car's own */
 static drawn cur, next;                                /* the one on the displays, and the one that is being drawn */
 static u32 cross = 0x40000000, waiting;                /* the number of the last sign: they only grow. How many were drawn and never shown */
 
@@ -213,6 +216,59 @@ static int have_of(const drawn *d, u32 keeper)         /* What there is of it. T
   return have;
 }
 
+/* ---- a picture of our own. The car sends its arrow to the display as a PNG file, and between its drawing and its sending it lies in DIMManager's
+ * memory. There ours is laid over it, never larger than what it covers, on the thread that sends it. So the display gets what it always gets. ---- */
+static hud_picture *pictures;                          /* shared with the app */
+static struct { u32 seq, w, h, size; u8 file[HUD_PICTURE_MOST]; } own;      /* as the app wrote it; changed only while no event is on its way */
+
+static const u8 *file_of(const drawn *d, u32 keeper, int kind, u32 *n)
+{
+  int table = CALL(int (*)(void *, int, int), car->find)((void *)(size_t)keeper, ROUTE, (int)d->cross);
+  *n = 0;
+  return table < 0 ? 0 : CALL(const u8 *(*)(void *, int, int, int, u32 *), car->read)((void *)(size_t)keeper, table, kind, 0, n);
+}
+static void measure(int which, const u8 *p, u32 n)
+{
+  if (!p || n < 33) return;
+  share->place[which][1] = (u32)p[16] << 24 | (u32)p[17] << 16 | (u32)p[18] << 8 | p[19]; share->place[which][2] = (u32)p[20] << 24 | (u32)p[21] << 16 | (u32)p[22] << 8 | p[23];
+  share->place[which][3] = (u32)p[24] << 8 | p[25]; share->place[which][0] = n;
+}
+static int lay_over(drawn *d, u32 keeper, int have)    /* 1: another picture is there than before */
+{
+  u32 n;
+  const u8 *p;
+  if (d->ours == own.seq && own.size) return 0;
+  if (have & HUD_LANES_TOO) { p = file_of(d, keeper, d->hud_lanes, &n); measure(1, p, n); }
+  p = file_of(d, keeper, 10, &n);                      /* have_of has seen that it is a PNG file */
+  if (!p) return 0;
+  if (!d->ours) measure(0, p, n);
+  if (!own.size) return 0;
+  if (own.w != share->place[0][1] || own.h != share->place[0][2]) { share->put = HUD_PUT_OTHER_SIZE; return 0; }
+  if (own.size > n) { share->put = HUD_PUT_LARGE; return 0; }
+  memcpy((void *)(size_t)p, own.file, own.size);
+  memset((void *)(size_t)(p + own.size), 0, n - own.size);      /* behind the file's end */
+  p = file_of(d, keeper, 10, &n);
+  share->put = p && n >= own.size && !memcmp(p, own.file, own.size) ? HUD_PUT_THERE : HUD_PUT_LOST;
+  d->ours = own.seq;
+  return 1;
+}
+static void take_picture(void)
+{
+  if (!pictures) return;
+  u32 a = __atomic_load_n(&pictures->seq, __ATOMIC_ACQUIRE);
+  if (a & 1 || a == own.seq) return;
+  u32 size = pictures->size;
+  own.size = 0;                                        /* none until it is known to be whole */
+  if (size > HUD_PICTURE_MOST) size = 0;
+  memcpy(own.file, pictures->file, size);
+  own.w = pictures->w; own.h = pictures->h;
+  __atomic_thread_fence(__ATOMIC_ACQUIRE);
+  if (__atomic_load_n(&pictures->seq, __ATOMIC_RELAXED) != a) return;      /* the next time */
+  own.seq = a; own.size = size;
+}
+
+#define HOLD 1500                                      /* so long the last arrow stays, with its own words, while the next one is being drawn */
+static u32 hold_at;                                    /* since when it is held, 0: it is not */
 static u32 asked, sent_at, lost_signs;                 /* the turn that was given to be drawn; when something was shown last */
 static int sent, sent_have, clearing;
 static u32 idle_at;                                    /* the display could not be told anything: when that was */
@@ -234,14 +290,17 @@ static void work(void *unused)
   if (!want) {
     if (sent && !show(0, -1, dim)) return;             /* again with the next event */
     if (sent || waiting) CALL(int (*)(int), car->forget)(ROUTE);
-    sent = sent_have = 0; asked = waiting = lost_signs = 0; cur.cross = next.cross = 0; share->shown = 0;
+    sent = sent_have = 0; asked = waiting = lost_signs = hold_at = 0; cur.cross = next.cross = 0; share->shown = 0;
     return;
   }
   if (hud != 2 && hud != 4 && hud != 5) return;        /* DIMManager knows of no head-up display */
   idle_at = 0;
   if (asked && now.turn != asked) lost_signs = 0;
-  if (now.turn != asked) {                             /* another sign. The one that is shown stays only if it is the same arrow, and without its lanes */
-    if (cur.cross && !same_arrow(&cur.of, &now)) cur.cross = 0;
+  if (cur.cross && cur.ours && !own.size) cur.cross = asked = 0;    /* the car's own arrow again: it has to be drawn anew */
+  if (now.turn != asked) {                             /* another sign. The one that is shown stays, without its lanes, if it is the same arrow. Another arrow stays as it is, with the words that belong to it, until the next one is there */
+    if (!cur.cross || same_arrow(&cur.of, &now)) hold_at = 0;
+    else if (!now.arrow || waiting >= 16) cur.cross = hold_at = 0;
+    else if (!hold_at) hold_at = t ? t : 1;
     cur.dim_lanes = cur.hud_lanes = 0;
     next.cross = 0;
     u32 from = W(queue + 128), to = W(queue + 132), room = W(queue + 136);
@@ -249,14 +308,18 @@ static void work(void *unused)
     if (!now.arrow || waiting >= 16 || cross >= 0x7FFFFFF0) asked = now.turn;      /* words only. The car keeps 20 signs: some are left to its own navigation */
     else if (fits) {
       memcpy(&next.of, &now, sizeof now);
-      next.cross = ++cross; next.at = t; next.dim_lanes = next.hud_lanes = 0;
+      next.cross = ++cross; next.at = t; next.dim_lanes = next.hud_lanes = 0; next.ours = 0;
       if (now.lanes > 0 && now.lanes <= HUD_LANES && (dim == 1 || dim == 2)) { next.dim_lanes = dim == 1 ? 4 : 6; next.hud_lanes = hud == 4 ? 12 : 9; }
       ask_to_draw(hud, dim);
       waiting++; asked = now.turn; share->pictures++;
     }
   }
   int other = !sent || !same_words(&said, &now), have = 0;
-  if (next.cross && (have = have_of(&next, keeper)) & MAIN) { memcpy(&cur, &next, sizeof cur); next.cross = 0; }
+  if (next.cross && (have = have_of(&next, keeper)) & MAIN) { memcpy(&cur, &next, sizeof cur); next.cross = 0; hold_at = 0; }
+  if (hold_at) {
+    if (cur.cross && sent && t - hold_at < HOLD) return;
+    cur.cross = hold_at = 0;                           /* it takes too long: the words alone */
+  }
   if (cur.cross) {
     have = have_of(&cur, keeper);
     if (!(have & MAIN)) {                              /* the car has dropped it: once more, a few times */
@@ -264,6 +327,7 @@ static void work(void *unused)
       if (!next.cross && lost_signs < 3) { lost_signs++; asked = 0; }
     }
   } else have = 0;
+  if (have & MAIN && lay_over(&cur, keeper, have)) other = 1;
   if (!other && have == sent_have && t - sent_at < 2000) return;
   sent = 1;                                            /* before the call: it is to be taken away also if something goes wrong in it */
   if (!show(cur.cross ? &cur : 0, have, dim)) return;
@@ -325,20 +389,34 @@ static DWORD stay(void *unused)
   static wchar_t me[260];
   static HANDLE module;
   (void)unused;
+  step(HUD_STEP_THREAD_RUNS);
   if (GetModuleFileNameW(ihu_instance, me, 260)) module = LoadLibraryW(me);      /* whatever becomes of the app: this stays loaded */
+  if (module) step(HUD_STEP_STAYS); else trace.error = GetLastError();
   HANDLE core = LoadLibraryW(L"coredll.dll"), map = CreateFileMappingW(INVALID_HANDLE_VALUE, 0, 4 /* PAGE_READWRITE */, 0, HUD_SHARE_SIZE, HUD_SHARE);
   void *(*net)(DWORD, void *) = core ? GetProcAddressW(core, L"AddVectoredExceptionHandler") : 0;
-  share = map ? MapViewOfFile(map, 6 /* read and write */, 0, 0, 0) : 0;
+  hud_share *seen = map ? MapViewOfFile(map, 6 /* read and write */, 0, 0, 0) : 0;
+  if (!seen) trace.error = GetLastError();
+  else {
+    trace.magic = seen->magic;
+    if (module) trace.step = HUD_STEP_MEMORY;
+    if (seen->magic == HUD_MAGIC && seen->helper == HUD_HELPER) { share = seen; share->step = trace.step; }
+  }
   if (!module || !share || share->magic != HUD_MAGIC || share->helper != HUD_HELPER) return 0;      /* nobody of ours has asked for it */
+  step(HUD_STEP_OURS);
+  HANDLE of = CreateFileMappingW(INVALID_HANDLE_VALUE, 0, 4, 0, sizeof(hud_picture), HUD_PICTURE_SHARE);
+  pictures = of ? MapViewOfFile(of, 6, 0, 0, 0) : 0;   /* without it there is the car's arrow */
   share->state = HUD_LOOKING;
   if (!net || !net(1, (void *)on_fault)) { share->why = WHY_NO_NET; share->state = HUD_REFUSED; return 0; }
+  step(HUD_STEP_NET);
   if (guarded(&slots[0], look, 0)) car = 0;
   if (!car) { share->state = share->fault ? HUD_FAULT : HUD_REFUSED; return 0; }
 
+  step(HUD_STEP_KNOWN);
   u32 app = 0, heard = GetTickCount() - 10000, no_handler = 0;
   for (;;) {
     int quick = want && (next.cross ? GetTickCount() - next.at < 10000 : now.turn != asked);      /* a sign is being drawn. After ten seconds it is only looked for with the words */
     Sleep(quick ? 100 : 200);
+    if (trace.step != HUD_STEP_ROUND) step(HUD_STEP_ROUND);
     __atomic_store_n(&share->beat, share->beat + 1, __ATOMIC_RELEASE);
     u32 t = GetTickCount(), a = share->app_beat;
     if (a != app) { app = a; heard = t; }
@@ -348,7 +426,7 @@ static DWORD stay(void *unused)
     if (share->state >= HUD_REFUSED && clearing != 1) continue;
     if (proven && share->state == HUD_LOOKING) share->state = HUD_READY;
     if (proven) {
-      take(&now);
+      take(&now); take_picture();
       want = now.active && t - heard < 3000;
       if (!want && !sent && !waiting && !clearing) continue;       /* nothing to do: DIMManager is left in peace */
       if (want && idle_at && t - idle_at < 1000) continue;         /* the display was asleep a moment ago */
@@ -364,10 +442,14 @@ static DWORD stay(void *unused)
 int hud_entry(HINSTANCE module, DWORD reason, void *reserved)      /* DllMain, under the loader's lock: only a thread is begun */
 {
   (void)reserved;
+  trace.calls++; trace.reason = reason;
   if (reason != 1) return 1;
+  trace.step = HUD_STEP_ENTERED;
   ihu_instance = module;
+  CreateEventW(0, 1, 0, HUD_ENTERED);                  /* kept: only that it is there counts */
   HANDLE th = ihu_thread(0x10000, stay, 0, 0x10000 /* STACK_SIZE_PARAM_IS_A_RESERVATION */, 0);
-  if (!th) return 0;
+  if (!th) { trace.error = GetLastError(); return 0; }
+  if (trace.step == HUD_STEP_ENTERED) trace.step = HUD_STEP_THREAD_MADE;      /* it may be further already */
   CloseHandle(th);
   return 1;
 }

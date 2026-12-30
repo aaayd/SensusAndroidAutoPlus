@@ -16,7 +16,8 @@ typedef struct { u32 count, s[64]; } set;
 typedef struct { WORD family, port; u32 ip; u32 zero[2]; } address;
 typedef struct { u8 ttl, tos, flags, len; u8 *opts; } ip_opt;    /* IP_OPTION_INFORMATION for IcmpSendEcho; only the ttl is set */
 static struct {
-  int tried, ok;
+  volatile int tried;                                  /* 1: somebody is at it, 2: done */
+  int ok;
   int (*startup)(WORD, void *), (*error)(void);
   u32 (*socket)(int, int, int);
   int (*connect)(u32, const void *, int), (*send)(u32, const void *, int, int), (*recv)(u32, void *, int, int), (*close)(u32);
@@ -25,6 +26,7 @@ static struct {
   HANDLE (*icmp_open)(void);
   DWORD (*icmp_echo)(HANDLE, u32, void *, WORD, void *, void *, DWORD, DWORD);
   int (*icmp_close)(HANDLE);
+  void *(*by_name)(const char *);
 } n;
 static volatile u32 sock = NONE;
 static volatile int sock_users;
@@ -42,18 +44,19 @@ static void sock_release(void) { __atomic_sub_fetch(&sock_users, 1, __ATOMIC_SEQ
 static void load(void)
 {
   static u8 data[1024];
-  if (n.tried) return;
-  n.tried = 1;
+  int none = 0;
+  if (!__atomic_compare_exchange_n(&n.tried, &none, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) { while (__atomic_load_n(&n.tried, __ATOMIC_ACQUIRE) != 2) Sleep(10); return; }
   HANDLE w = dll_load("ws2.dll"), i = dll_load("iphlpapi.dll");
   n.startup = dll_function(w, "WSAStartup"); n.error = dll_function(w, "WSAGetLastError"); n.socket = dll_function(w, "socket"); n.connect = dll_function(w, "connect");
   n.send = dll_function(w, "send"); n.recv = dll_function(w, "recv"); n.close = dll_function(w, "closesocket"); n.select = dll_function(w, "select");
   n.ioctl = dll_function(w, "ioctlsocket"); n.option = dll_function(w, "setsockopt"); n.get_option = dll_function(w, "getsockopt");
   n.adapters = dll_function(i, "GetAdaptersInfo");
   n.icmp_open = dll_function(i, "IcmpCreateFile"); n.icmp_echo = dll_function(i, "IcmpSendEcho"); n.icmp_close = dll_function(i, "IcmpCloseHandle");
-  if (!n.startup || !n.error || !n.socket || !n.connect || !n.send || !n.recv || !n.close || !n.select || !n.ioctl || !n.option || !n.get_option) return;
+  if (!n.startup || !n.error || !n.socket || !n.connect || !n.send || !n.recv || !n.close || !n.select || !n.ioctl || !n.option || !n.get_option) { __atomic_store_n(&n.tried, 2, __ATOMIC_RELEASE); return; }
   int e = n.startup(0x0202, data);
   LOG("[net] the network is ready: %d (0 is good)", e);
   n.ok = !e;
+  __atomic_store_n(&n.tried, 2, __ATOMIC_RELEASE);
 }
 
 static int parse(const char *t, u32 *ip)               /* "1.2.3.4", in the order of the network */
@@ -109,9 +112,9 @@ static int ready_to(u32 s, int write, u32 ms)          /* 1 ready, 0 not yet, -1
   return r < 0 || (r && !a.count) ? -1 : r > 0;
 }
 
-static u32 try_to(u32 ip, u32 ms, int *why)
+static u32 try_port(u32 ip, int port, u32 ms, int *why)
 {
-  address a = { 2, (WORD)(PORT >> 8 | (PORT & 255) << 8), ip, { 0, 0 } };
+  address a = { 2, (WORD)(port >> 8 | (port & 255) << 8), ip, { 0, 0 } };
   u32 on = 1;
   u32 s = n.socket(2, 1, 6);
   *why = 0;
@@ -131,6 +134,8 @@ static u32 try_to(u32 ip, u32 ms, int *why)
   n.option(s, 0xFFFF, 0x1002, &room, 4);               /* SO_RCVBUF */
   return s;                                            /* it stays non-blocking */
 }
+
+static u32 try_to(u32 ip, u32 ms, int *why) { return try_port(ip, PORT, ms, why); }
 
 /* The unit's firewall stops an app's connections with 10013. The rule of firewall.c should do for one inside the Wi-Fi network.
  * If it does not, the address is registered with the unit's framework as well: first in the form that is known to work, then with
@@ -242,6 +247,41 @@ int net_find(char *text, int cap)
   }
   return 0;
 }
+
+/* ---- a server on the internet, for lyrics.c; on a thread that may wait: the unit's lookup of a name can take half a minute ---- */
+typedef struct { char *name, **more; short kind, length; char **list; } entry;      /* a hostent */
+u32 net_dial(const char *host, int port, u32 ms, int *why)      /* NONE: not reached */
+{
+  u32 ip[4], s = NONE;
+  int count = 0;
+  load();
+  *why = -1;
+  if (!n.ok) return NONE;
+  if (!n.by_name) n.by_name = dll_function(dll_load("ws2.dll"), "gethostbyname");
+  const entry *e = n.by_name ? n.by_name(host) : 0;
+  if (!e) { *why = n.error(); return NONE; }
+  if (e->length == 4 && e->list) for (; count < 4 && e->list[count]; count++) memcpy(&ip[count], e->list[count], 4);
+  firewall_permit(port);
+  for (int i = 0; i < count && s == NONE; i++) {
+    s = try_port(ip[i], port, ms, why);
+    if (s == NONE && *why == 10013 && !net_open() && permit_ask(host)) s = try_port(ip[i], port, ms, why);      /* not while a phone on Wi-Fi may need the one registration there is */
+  }
+  return s;
+}
+int net_get(u32 s, u8 *p, int cap, u32 ms)             /* bytes, 0: nothing yet, -1: it is over */
+{
+  int r = ready_to(s, 0, ms);
+  if (r <= 0) return r;
+  r = n.recv(s, p, cap, 0);
+  return r > 0 ? r : r < 0 && n.error() == 10035 ? 0 : -1;
+}
+int net_put(u32 s, const u8 *p, int len, u32 ms)
+{
+  int r = n.send(s, p, len, 0);
+  if (r > 0) return r;
+  return r < 0 && n.error() == 10035 && ready_to(s, 1, ms) >= 0 ? 0 : -1;
+}
+void net_shut(u32 s) { n.close(s); }
 
 int net_open(void) { return __atomic_load_n(&sock, __ATOMIC_ACQUIRE) != NONE; }
 int net_read(u8 *p, int cap, u32 ms)                   /* bytes, 0 nothing yet, -1 it is over */
