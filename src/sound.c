@@ -114,7 +114,7 @@ static int speaking(void) { return waiting(AA_GUIDANCE) || waiting(AA_SPEECH); }
 /* ---- whose the sound is ---- */
 typedef unsigned char (*member)(void *);               /* a bool member function: only the low byte counts */
 static void *resources, *media;
-static member ask, stopped, ask_info, give_info;
+static member ask, stopped, give, ask_info, give_info;
 static unsigned char (*device_id)(void *, int, DWORD *), (*mute)(void *, int);
 static volatile int info_ours, returned, wish, wish_new, quiet;
 static volatile int mic_on;                            /* the phone listens: the car's source for directions is not asked for meanwhile */
@@ -148,6 +148,7 @@ static int find_owner(void)
   int (*priority)(void *) = qvi("?GetAudioPriority@QVICIFResourceStat@@QBA?AW4QVICIF_AUDIO_PRIORITY@QtVictoriaIF_Common@@XZ");
   ask = qvi("?RequestAudioOutputEntertainment@QVICIFResourceStat@@QBA_NXZ");
   stopped = qvi("?ReportStoppedOutEntertainment@QVICIFResourceStat@@QBA_NXZ");
+  give = qvi("?ReleaseAudioOutputEntertainment@QVICIFResourceStat@@QBA_NXZ");
   ask_info = qvi("?RequestAudioOutputInfotainment@QVICIFResourceStat@@QBA_NXZ");
   give_info = qvi("?ReleaseAudioOutputInfotainment@QVICIFResourceStat@@QBA_NXZ");
   device_id = qvi("?GetWaveDeviceId@QVICIFMedia@@QBA_NW4QVICIF_SOUND_WAVE_DEVICE_TYPE@1@PAK@Z");
@@ -265,10 +266,27 @@ static int pressed_on_phone(void)
   if (plays && (int)(now - plays) > AT_REST) return 0;        /* it says that it plays all the time, whatever it was told: nobody has pressed anything */
   return (int)((plays ? plays : now) - rests) >= AT_REST;      /* it may say that it plays before it asks, or after */
 }
+static int asked_here(void) { u32 u = __atomic_load_n(&acted, __ATOMIC_ACQUIRE); return __atomic_load_n(&mic_on, __ATOMIC_ACQUIRE) || (u && (int)(GetTickCount() - u) < JUST_NOW); }
+
+/* The unit gives its sound to a media app that it opens, whether the app wants it or not, and the radio is silent (seen in a car by SensusCarPlay, docs/how-it-works.md there).
+ * With keep_radio it is given back, unless the phone has got the sound by then. Once unasked: what was given before the listener was there is not known here. Then whenever it comes
+ * while the app opens, a few times at most. Later on it is the user who has chosen this app as the source. Whether the radio then plays by itself is up to the unit. */
+#define OPENING 15000                                  /* ms since there is somebody to ask */
+static u32 open_since;
+static int car_asked, given_back;                      /* the car was asked for its sound, in any session */
+static void give_back(void)
+{
+  if (!g_set.keep_radio || !give || car_asked || given_back > 3 || (given_back && !sound_ours) || (int)(GetTickCount() - open_since) > OPENING || told_state == AA_FOCUS_GAIN || asked_here()) return;
+  int was = sound_ours;
+  given_back++;
+  int r = give(resources) & 0xFF;
+  sound_ours = 0; returned = 0;
+  LOG("[sound] nobody has asked for music here: the car gets its sound back: %d, it was %s", r, was ? "given to this app as it was opened" : "not known to be ours");
+}
+
 static int left_to_car(void)
 {
-  u32 u = __atomic_load_n(&acted, __ATOMIC_ACQUIRE);
-  if (!g_set.keep_radio || __atomic_load_n(&mic_on, __ATOMIC_ACQUIRE) || (u && (int)(GetTickCount() - u) < JUST_NOW)) return 0;
+  if (!g_set.keep_radio || asked_here()) return 0;
   if (!pressed_on_phone()) return 1;
   LOG("[sound] the phone stood still and wants to play: play was pressed on it");
   return 0;
@@ -280,6 +298,7 @@ static void wishes(void)
     __atomic_store_n(&wish_new, 0, __ATOMIC_RELEASE); music_wanted = 0; speech_open = speech_held = 0; info_kept = 0; returned = 0; told_state = 0; lost_at = 0;
     for (int i = 0; i < AA_STREAMS; i++) { ring_set_out(&rings[i], ring_in(&rings[i])); rings[i].playing = rings[i].on = 0; rings[i].dry = 0; }
   }
+  give_back();
   if (told_state == AA_FOCUS_GAIN && !sound_ours) { LOG("[sound] another source has the car's sound now"); lost_at = GetTickCount() | 1; answer(AA_FOCUS_LOSS, 1); }
   if (returned) { returned = 0; if (music_wanted && sound_ours) { LOG("[sound] the car's sound is ours again"); answer(AA_FOCUS_GAIN, 1); } }
   if (!__atomic_exchange_n(&wish_new, 0, __ATOMIC_ACQUIRE)) return;
@@ -287,7 +306,7 @@ static void wishes(void)
   LOG("[sound] the phone %s", w == 1 ? "wants the sound" : w == 2 ? "wants the sound for a moment" : w == 3 ? "wants to speak over other sound" : "gives the sound back");
   if (w == 1) {
     if (!sound_ours && left_to_car()) LOG("[sound] nobody has asked for music here: the car keeps its sound");
-    else if (!sound_ours && resources) { int r = ask(resources) & 0xFF; for (int i = 0; i < 20 && !sound_ours; i++) Sleep(25); LOG("[sound] asked the car for its sound: %d, it is %s", r, sound_ours ? "ours" : "another's"); }
+    else if (!sound_ours && resources) { car_asked = 1; int r = ask(resources) & 0xFF; for (int i = 0; i < 20 && !sound_ours; i++) Sleep(25); LOG("[sound] asked the car for its sound: %d, it is %s", r, sound_ours ? "ours" : "another's"); }
     music_wanted = 1;
     answer(sound_ours ? AA_FOCUS_GAIN : AA_FOCUS_LOSS, 0);
   } else if (w == 2 || w == 3) {
@@ -377,6 +396,7 @@ static DWORD sound_thread(void *unused)
   w_prepare = dll_function(dll, "waveOutPrepareHeader"); w_unprepare = dll_function(dll, "waveOutUnprepareHeader");
   w_write = dll_function(dll, "waveOutWrite"); w_reset = dll_function(dll, "waveOutReset");
   int asks = find_owner();
+  open_since = GetTickCount();
   __atomic_store_n(&owner_ready, 1, __ATOMIC_RELEASE);
   if (!asks) LOGE("[sound] nobody to ask for the car's sound: there will be none");
   else for (int i = 0; i < 6; i++) sound_device(i, "type");

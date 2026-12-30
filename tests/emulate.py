@@ -3081,6 +3081,26 @@ def story_163():
     plays(0); advance(6000); plays(1); a = wants(1); check("the next session begins anew: refused", a == LOSS and Car.asked == n, a)
 
 
+def story_164():
+    """keep_radio: the unit gives its sound to a media app that it opens. It is given back, and is not taken for the phone's"""
+    given = lambda: Car.log.count(("gives", "OutputEntert"))
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("keep_radio = 1\r\n")
+    start(); place(4); advance(1100); check("before the sound is set up nothing is said", given() == 0)
+    advance(1900); n = given(); check("the app is open: what the unit may have given it before it could hear of it is given back", n == 1 and Car.asked == 0, (n, Car.asked))
+    tell_car(6, 1); advance(300); check("the unit gives it now: given back, without a phone", given() == n + 1 and Car.asked == 0, given())
+    r = Radio.__new__(Radio); r.connect(); every.append(r.flow)
+    a = r.wants(1); check("a phone whose music goes on by itself: refused, the radio plays on", a == LOSS and Car.asked == 0 and r.heard(1000) == 0, (a, Car.asked))
+    advance(16000); n = given(); tell_car(6, 1); advance(300); a = r.p.last(0, 19); check("chosen in the car later on: the phone plays", a == GAIN_ITSELF and given() == n and r.heard(500) > 400, (a, given() - n))
+    tell_car(6, 0); advance(11000); check("the radio again: refused", r.wants(1) == LOSS); touch(); check("a touch: it gets the sound", r.wants(1) == GAIN and r.heard(500) > 400 and given() == n, given() - n)
+
+
+def story_165():
+    """the same without keep_radio: as ever. And with it a touch right after the opening counts"""
+    given = lambda: Car.log.count(("gives", "OutputEntert"))
+    start(); place(4); advance(3000); tell_car(6, 1); advance(300); check("off as it comes: the sound is kept", given() == 0)
+    r = Radio.__new__(Radio); r.connect(); every.append(r.flow); check("and the phone gets it", r.wants(1) == GAIN and r.heard(500) > 400 and given() == 0, given())
+
+
 def story_162():
     """keep_radio as it comes: 0, the phone gets the sound whenever it asks; and switched on on the page"""
     r = Radio(0); text = lambda: open(os.path.join(DATA, "settings.txt")).read(); check("off as it comes", props["keepRadio"] == 0)
