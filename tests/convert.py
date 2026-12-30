@@ -51,6 +51,14 @@ def main():
         for g in range(40): want |= (old[g * 64:g * 64 + 64] != bytes(new[g * 64:g * 64 + 64])) << g
         uc.mem_write(a, old); uc.mem_write(b, bytes(new)); u.run(differs, a, b, 640); wrong += uc.reg_read(u.ac.UC_ARM_REG_R0) | uc.reg_read(u.ac.UC_ARM_REG_R1) << 32 != want
     ok("a single bit that is another is found, in the right place", not wrong, wrong)
+    moved, = struct.unpack("<I", uc.mem_read(u.table + 20, 4)); wrong = count = 0
+    for k in range(400):                                # the same with small steps: 3 is left, 4 is not, whichever way and in whichever colour
+        old = bytes(random.randrange(8, 248) for _ in range(2560)); new = bytearray(old); want = near = 0
+        for _ in range(random.choice((0, 1, 3, 40))): i = random.randrange(2560); new[i] = old[i] + random.choice((-200, -4, -3, -1, 1, 3, 4, 200)) & 255
+        for g in range(40): d = max(abs(x - y) for x, y in zip(old[g * 64:g * 64 + 64], new[g * 64:g * 64 + 64])); want |= (d > 3) << g; near += d > 0
+        uc.mem_write(a, old); uc.mem_write(b, bytes(new)); uc.mem_write(b + 4096, struct.pack("<I", 7)); u.run(moved, a, b, 640, b + 4096)
+        wrong += uc.reg_read(u.ac.UC_ARM_REG_R0) | uc.reg_read(u.ac.UC_ARM_REG_R1) << 32 != want; count += struct.unpack("<I", uc.mem_read(b + 4096, 4))[0] != 7 + near
+    ok("a step that nobody sees is left, a larger one is found, and both are counted", not wrong and not count, (wrong, count))
     data = bytes(max(16, b) for b in random.randbytes(800 * 480)) + random.randbytes(800 * 240); uc.mem_write(planes, data); u.measure()
     for left, width, what in ((80, 640, "as the phone's map comes"), (81, 640, "from an odd column"), (0, 800, "made smaller")):
         before = u.counted(); u.run(picture, left, width); n = (u.counted() - before) / 1e6

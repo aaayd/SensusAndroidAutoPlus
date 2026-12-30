@@ -234,6 +234,7 @@ static void answer(int state, int by_itself)
 
 static int music_wanted;                               /* the phone has asked for the sound and not given it back */
 static int info_kept;
+static int speech_open, speech_held;                   /* the output is open for speech alone, without a wish for music; the phone has not given that sound back yet */
 
 /* 1: nobody has asked for music here, so the car is not asked for its sound. That is all: the phone is told "loss" as when the car refuses, and its wish is kept as then, for the car may
  * give the sound by itself, after a telephone call say. Whether the radio plays is not known, only that the sound is not ours. */
@@ -246,7 +247,7 @@ static int left_to_car(void)
 static void wishes(void)
 {
   if (__atomic_exchange_n(&quiet, 0, __ATOMIC_ACQUIRE)) {                                         /* the session is over */
-    __atomic_store_n(&wish_new, 0, __ATOMIC_RELEASE); music_wanted = 0; info_kept = 0; returned = 0; told_state = 0;
+    __atomic_store_n(&wish_new, 0, __ATOMIC_RELEASE); music_wanted = 0; speech_open = speech_held = 0; info_kept = 0; returned = 0; told_state = 0;
     for (int i = 0; i < AA_STREAMS; i++) { ring_set_out(&rings[i], ring_in(&rings[i])); rings[i].playing = rings[i].on = 0; rings[i].dry = 0; }
   }
   if (told_state == AA_FOCUS_GAIN && !sound_ours) { LOG("[sound] another source has the car's sound now"); answer(AA_FOCUS_LOSS, 1); }
@@ -260,13 +261,17 @@ static void wishes(void)
     music_wanted = 1;
     answer(sound_ours ? AA_FOCUS_GAIN : AA_FOCUS_LOSS, 0);
   } else if (w == 2 || w == 3) {
-    if (sound_ours) { answer(w == 2 ? AA_FOCUS_GAIN_TRANSIENT : AA_FOCUS_GUIDANCE, 0); return; }
+    if (sound_ours) {                                  /* what is allowed has to be heard, also when no music was asked for since the phone came, or since a call */
+      speech_open = speech_held = 1;
+      answer(w == 2 ? AA_FOCUS_GAIN_TRANSIENT : AA_FOCUS_GUIDANCE, 0);
+      return;
+    }
     if (g_set.radio_guidance && ask_info && !info_ours) { int r = ask_info(resources) & 0xFF; for (int i = 0; i < 12 && !info_ours; i++) Sleep(25); LOG("[sound] asked the car for its second output: %d, it is %s", r, info_ours ? "ours" : "not ours"); }
     info_kept = info_ours;
     answer(!info_ours ? AA_FOCUS_LOSS : w == 2 ? AA_FOCUS_GAIN_TRANSIENT : AA_FOCUS_GUIDANCE, 0);
   } else {
     if (!sound_ours) music_wanted = 0;                 /* else it is kept, silent: the phone gives it back after every song and direction */
-    info_kept = 0;
+    info_kept = speech_held = 0;
     answer(AA_FOCUS_LOSS, 0);
   }
 }
@@ -309,7 +314,9 @@ static int play_on(int music)
     }
     wishes();
     if (music) {
-      if (!sound_ours || !music_wanted) break;         /* first: asking again would take the sound back from whoever has just got it */
+      if (!sound_ours) { speech_open = speech_held = 0; break; }
+      if (music_wanted || speech_held || speaking()) idle = GetTickCount();
+      if (!music_wanted && (!speech_open || GetTickCount() - idle > 1500)) { speech_open = 0; break; }         /* first: asking again would take the sound back from whoever has just got it */
       if (GetTickCount() - asked > 1000) { ask(resources); asked = GetTickCount(); }
       if (!sound_ours) break;
     } else {
@@ -348,7 +355,7 @@ static DWORD sound_thread(void *unused)
     WaitForSingleObject(wake, 100);
     if (!__atomic_load_n(&ready, __ATOMIC_ACQUIRE)) { if (__atomic_exchange_n(&wish_new, 0, __ATOMIC_ACQUIRE)) answer(AA_FOCUS_LOSS, 0); continue; }
     wishes();
-    int music = sound_ours && music_wanted, second = !sound_ours && info_ours;
+    int music = sound_ours && (music_wanted || speech_open), second = !sound_ours && info_ours;
     if (failed > 5) { music = second = 0; }
     if (music) {
       failed = play_on(1) ? 0 : failed + 1;

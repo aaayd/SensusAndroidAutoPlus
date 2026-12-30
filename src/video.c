@@ -322,9 +322,10 @@ static int give(const u8 *a, u32 an, const u8 *b, u32 bn, u32 ts)
 {
   u32 at = 0, all = an + bn;
   u64 us = (u64)ts * 1000u;
-  lock_in(&lk); for (int i = 0; i < 16; i++) if (lag_in[i].came && lag_in[i].key == (u32)us && !lag_in[i].given) lag_in[i].given = GetTickCount(); lock_out(&lk);
+  way w = { 0 };
+  lock_in(&lk); for (int i = 0; i < 16; i++) if (lag_in[i].came && lag_in[i].key == (u32)us && !lag_in[i].given) { lag_in[i].given = GetTickCount(); w = lag_in[i]; } lock_out(&lk);
   if (other) { if (!give_other(a, an, b, bn)) return 0; fed++; fed_bytes += all; return 1; }
-  if (plane) { if (an) graph30_give(a, an); graph30_give(b, bn); fed++; fed_bytes += all; return 1; }
+  if (plane) { if (an) graph30_give(a, an); if (w.came) graph30_when(w.came, ts, w.touch); graph30_give(b, bn); fed++; fed_bytes += all; return 1; }
   while (at < all) {
     omx_buffer *q = free_input();
     if (!q) return 0;

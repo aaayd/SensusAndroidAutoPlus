@@ -113,13 +113,28 @@ static void processors(void)
 
 /* ---- day or night. The car sends it to the unit as it changes; the first word of QVICIFCarSignal's record has it: 0 nothing came yet,
  * 1 day, 2 night. The unit also stores a value (GetNightMode, 1 is night), which the car's own programs read once, at their start: in a car
- * it said day through a whole evening. So it counts only until the signal speaks. ---- */
+ * it said day through a whole evening. So it counts only until the signal speaks.
+ * The signal jumps to night and back within 2 to 8 seconds (logs of an IHU 3.0), and may stop for a while. So what it says first counts at
+ * once, a change after that only when it has lasted, and a gap changes nothing. ---- */
+#define LASTS 10000
+static int lasting(int signal, u32 now)                /* the car's day (0) or night (1) as it is told on; -1: the signal has not spoken yet */
+{
+  static int told = -1, other;                         /* other: the signal says the other one, since `since` */
+  static u32 since;
+  if (signal != 1 && signal != 2) return told;
+  int n = signal == 2;
+  if (told < 0) told = n;
+  if (n == told) other = 0;
+  else if (!other) { other = 1; since = now; }
+  else if (now - since >= LASTS) { told = n; other = 0; }
+  return told;
+}
 static int dark(int mode)
 {
   static void *(*settings_make)(void *), *signals;
   static void (*settings_drop)(void *), (*signal_info)(void *, void *);
   static unsigned char (*stored_night)(void *);
-  static int looked, live_night = -1, last_signal = -1, last_stored = -1, last_mode = -1;
+  static int looked, last = -1, last_signal = -1, last_stored = -1, last_mode = -1;
   static u32 room[64];                                 /* the unit's object, or the 0x28 bytes of the record */
   if (!looked) {
     looked = 1;
@@ -137,12 +152,10 @@ static int dark(int mode)
   int stored = -1, signal = 0;
   if (settings_make && stored_night && settings_drop) { settings_make(room); stored = stored_night(room) & 0xFF; settings_drop(room); }
   if (signals) { memset(room, 0, sizeof room); signal_info(signals, room); signal = (int)room[0]; }
-  /* A gap after a valid reading must not switch a dark map back to stale daylight. */
-  if (signal == 1 || signal == 2) live_night = signal == 2;
-  int n = live_night >= 0 ? live_night : stored == 1;
-  if (signal != last_signal || stored != last_stored || mode != last_mode) {
+  int live = lasting(signal, GetTickCount()), n = live >= 0 ? live : stored == 1;
+  if (n != last || signal != last_signal || stored != last_stored || mode != last_mode) {      /* n: also when it is told on, some seconds after the signal */
     LOG("[car] %s (signal %d, stored %d), mode %d", n ? "night" : "day", signal, stored, mode);
-    last_signal = signal; last_stored = stored; last_mode = mode;
+    last = n; last_signal = signal; last_stored = stored; last_mode = mode;
   }
   return n;
 }

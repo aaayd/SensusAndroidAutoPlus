@@ -28,7 +28,7 @@ import second  # noqa: E402
 STORY = sys.argv[1] if len(sys.argv) > 1 else "1"
 VERBOSE = "-v" in sys.argv
 PKG = os.path.join(HERE, "build", "pkg")
-TEST = os.path.join(HERE, "build", "ihu", "test.exe") if STORY in ("106", "107", "113", "119", "135", "139", "140", "141", "149") else None      # python build.py test: with stand-ins for the map's decoder and surface
+TEST = os.path.join(HERE, "build", "ihu", "test.exe") if STORY in ("106", "107", "113", "119", "135", "139", "140", "141", "149", "157", "159") else None      # python build.py test: with stand-ins for the map's decoder and surface
 CPU = os.environ.get("CPU", "A9")                        # A9: the processor of an IHU 3.0; A15: of a 3.2
 OUT = os.path.join(HERE, "build", "emulate", CPU + "-" + STORY)
 CERTS = os.path.join(HERE, "build", "host", "certs")
@@ -307,7 +307,7 @@ VIDEO, unit30 = 0x40000000, None                       # an IHU 3.0: its video m
 def make_30(plane=False, **k):
     """plane: as the unit comes, with its own filters and video plane (graph30.c); otherwise the setting that asks for vdp.c"""
     global unit30
-    if STORY not in ("139", "140", "141", "142"): Plane.fails = "DTD1:"      # a unit without that driver: the map goes into the car's own two buffers
+    if STORY not in ("139", "140", "141", "142", "157", "159"): Plane.fails = "DTD1:"      # a unit without that driver: the map goes into the car's own two buffers
     missing.add("libomxr_core.dll"); uc.mem_map(VIDEO, second.SIZE)
     if not plane: os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("decoder_30 = 1\r\n")
     unit30 = second.Second(uc.mem_read, uc.mem_write, VIDEO, lambda name: events.__setitem__(Usb.events[name], True), picture, **k)
@@ -332,6 +332,7 @@ class Plane:
     fails, version, frames, calls, looks = "", "11.103", [], [], []
     old, at = False, 0x1B6                              # old: an IHU 3.0, whose object looks different; at: the first of the two registers
     lost = False                                          # its registers hold something else
+
     wrote = 0                                             # bytes copied into the display's memory
 
     mapped, goes = False, False
@@ -1152,9 +1153,9 @@ def story_1():
     Car.night = 1; advance(2500); check("night, by the value the unit has stored", dark() == 1)
     Car.signal = 1; advance(2500); check("the car's signal says day: it counts for more than the stored value", dark() == 0)
     bars = lambda: [one(unpb(one(m, 1)), 4) for c, _, k, m in p.got if (c, k) == (1, 0x8009)]      # the theme for the phone's own bars and menus: 1 light, 2 dark
-    Car.night = 0; Car.signal = 2; advance(2500); check("evening: the signal says night, the stored value never does", dark() == 1); advance(4000)
+    Car.night = 0; Car.signal = 2; advance(14000); check("evening: the signal says night, the stored value never does", dark() == 1); advance(4000)
     check("its bars stay as they were when it connected: asked for another theme in a running picture, a phone said nothing more", 2 not in bars() and "the phone is asked to draw its bars" not in the_log(), bars())
-    Car.signal = 1; advance(2500); check("morning", dark() == 0); advance(4000); check("and in the morning", 2 not in bars(), bars())
+    Car.signal = 1; advance(14000); check("morning", dark() == 0); advance(4000); check("and in the morning", 2 not in bars(), bars())
     check("the phone was offered the theme \"automatic\" at the start, named and not left out: it is to go by the night sensor itself", one(unpb(dict(unpb(one(p.services[1][1], 4)))[11]), 4) == 0, p.services[1])
     check("both are in the log", "[car] night (signal 2, stored 0)" in the_log() and "[car] day (signal 1, stored 0)" in the_log())
     # the car takes the sound
@@ -1861,6 +1862,9 @@ def live_map(part):
     start(); place(4); advance(2500)
     own = os.path.join(DATA, "plane.own"); mine = lambda: Plane.whose() == "ours"; Plane.goes = True      # the navigation draws all the time
     given_back = lambda: Plane.whose() == "car" and [Plane.regs[0x1B6], Plane.regs[0x1B7]] == Plane.cars and not Plane.pieces and not os.path.exists(own)
+    if part == 15:                                           # day and night: the picture is not touched by it
+        emit("command(int,int)", 12, 3); Car.signal = 1; advance(2500); p = connect(); begin(); draw(700); state["i"] = 0; begin()
+        steady_picture(p, lambda: (p.data(11, 0, frames[0]), advance(250))); unplug(); advance(2500); return
     if part == 11:                                           # a picture of a size of its own, for a driver display theme that shows more of it
         offer = lambda: dict(unpb(one(p.services[11][1], 4)))
         def still():                                         # the same picture of the phone each time
@@ -2531,16 +2535,16 @@ def story_45():
     Car.signal = 1; advance(2300)
     check("daylight overrides stored night", nights() == [1, 0], nights())
     Car.night = 0; advance(2300)
-    Car.signal = 2; advance(2300)
+    Car.signal = 2; advance(13000)
     check("tunnel despite stored day", nights() == [1, 0, 1], nights())
     Car.signal = 0; advance(2300)
     check("no flash of daylight on an unknown reading", nights() == [1, 0, 1], nights())
-    Car.signal = 1; advance(2300)
+    Car.signal = 1; advance(13000)
     check("out of the tunnel", nights() == [1, 0, 1, 0], nights())
     check("the log distinguishes live night from stored day", "[car] night (signal 2, stored 0), mode 0" in the_log())
     emit("command(int,int)", 6, 2); advance(2300)
     check("forced dark in daylight", nights()[-1] == 1)
-    emit("command(int,int)", 6, 1); Car.signal = 2; advance(2300)
+    emit("command(int,int)", 6, 1); Car.signal = 2; advance(13000)
     check("forced light after dark", nights()[-1] == 0)
     emit("command(int,int)", 6, 0); advance(4500)
     check("automatic resumes without duplicate events", nights() == [1, 0, 1, 0, 1, 0, 1], nights())
@@ -2556,6 +2560,56 @@ def story_46():
     p = new_phone(); plug(p); check("connected", session(p))
     Car.night = 1; advance(2500)
     check("stored night with no live interface", not Car.signals and one(unpb(one(p.last(3, 0x8003), 10)), 1) == 1)
+
+
+def told_night(p): return [one(unpb(one(m, 10)), 1) for c, _, k, m in p.got if (c, k) == (3, 0x8003) and one(m, 10) is not None]
+
+
+def story_47():
+    """The car's signal jumps for some seconds, as logs of a car show: only what lasts is told."""
+    def goes(*steps):
+        n = len(told_night(p))
+        for signal, ms in steps: Car.signal = signal; advance(ms)
+        return told_night(p)[n:]
+
+    Car.signal = 1; start(); place(4); advance(2500)
+    p = new_phone(); plug(p); check("connected", session(p))
+    check("day", told_night(p) == [0], told_night(p))
+    for ms in (2000, 4000, 6200, 8200, 9900): check("dark for %d ms, a bridge: nothing" % ms, goes((2, ms), (1, 14000)) == [])
+    check("back and forth for a minute: nothing", goes(*[(2, 6000), (1, 4000)] * 6) == [])
+    check("a tunnel: not told before 10 s", goes((2, 9500)) == [])
+    check("told soon after them, once", goes((2, 5000)) == [1]); check("a gap of light in it: nothing", goes((1, 5000), (2, 14000)) == [])
+    check("the signal is lost: nothing", goes((0, 20000)) == []); check("it comes back as it was: nothing", goes((2, 14000)) == [])
+    check("out of it, with the signal lost on the way: day, once", goes((1, 4000), (0, 4000), (1, 8000)) == [0])
+    emit("command(int,int)", 6, 2); check("Dark by hand is told at once", goes((1, 2300)) == [1])
+    emit("command(int,int)", 6, 0); check("Auto again: the car's day at once", goes((1, 2300)) == [0]); unplug(); advance(2500)
+
+
+def steady_picture(p, again):
+    """the same picture of the phone again and again: on the driver display it stays the same, point for point, whatever day and night do"""
+    for _ in range(6): again()
+    usual, n = Plane.frames[-1][1], len(Plane.frames)
+    check("a picture that is not black", max(usual[0::4]) > 100 or max(usual[1::4]) > 100)
+    for signal in (2, 1):
+        Car.signal = signal
+        for _ in range(60): again()
+    check("the phone was told of night and of day", told_night(p)[-2:] == [1, 0], told_night(p))
+    emit("command(int,int)", 6, 2)
+    for _ in range(12): again()
+    check("and of Dark by hand", told_night(p)[-1] == 1)
+    other = [i for i, f in enumerate(Plane.frames[n:]) if f[1] != usual]
+    check("%d pictures shown meanwhile, none darker or black" % (len(Plane.frames) - n), len(Plane.frames) - n > 120 and not other, (len(other), other[:9]))
+
+
+def story_48():
+    """day and night with the live map, an IHU 3.1 or 3.2: it does not go black"""
+    live_map(15)
+
+
+def story_159():
+    """day and night with the live map, an IHU 3.0: it does not go black"""
+    Car.signal = 1; p = own_memory("11.207", 0x1A2); Plane.map(); pictures(p, 60)
+    steady_picture(p, lambda: (map_part(p, 59), advance(250))); unplug(); advance(2500)
 
 
 started = time.time()
@@ -2829,6 +2883,12 @@ def story_142():
     check("they are back, and the note is gone", [Plane.regs[0x1B6], Plane.regs[0x1B7]] == Plane.cars and not os.path.exists(own) and "put back: done" in the_log(), (Plane.regs, Plane.cars, the_log()[-900:]))
 
 
+def story_157():
+    """an IHU 3.0: a map that moves is painted by two, and it is right"""
+    p = own_memory("11.207", 0x1A2); pictures(p, 40); t = the_log(); bright = lambda f: {i // 4 for i in range(1, len(f), 4) if f[i] > 200} - {0}
+    check("the pictures are right", len(Plane.frames) >= 40 and {len(bright(f[1])) for f in Plane.frames[-20:]} == {1}, len(Plane.frames)); check("what painting costs is in the log", "[plane] painting took" in t)
+
+
 def story_151():
     """where the car is: the phone is told, the log is not"""
     start(); place(4); advance(3000); check("as it comes the car is not asked for its position", not Car.place and not Car.place_asked)
@@ -2934,6 +2994,27 @@ def story_156():
     check("the big screen has felt none of it", not p.touches, p.touches)
     p.map_touches.clear(); emit("command(int,int)", 31, 1); advance(100); unplug(); advance(3000); p = new_phone(); plug(p); check("the cable pulled in the middle of it: the next connection is as ever", session(p)); advance(1000)
     check("and nothing of the old pinch goes on there", not p.map_touches, p.map_touches); pinch(1, 120, 240); unplug(); advance(2500)
+
+
+def story_158():
+    """the sound is still the app's but no music has been asked for: a direction that the phone is allowed to speak is heard"""
+    def direction(p):
+        """the phone asks to speak, does so for 400 ms and gives the sound back: is it allowed, and how loud is what the car then plays"""
+        was = {k: len(v) for k, v in Car.played.items()}
+        p.message(0, 18, pb((1, 3))); advance(500); allowed = p.last(0, 19)[0][1] != 3
+        p.message(5, 0x8001, pb((1, 4), (2, 0)))
+        for i in range(20): p.data(5, i * 20000, struct.pack("<320h", *[4000, -4000] * 160)); advance(20)
+        advance(700); new = [bytes(v[was.get(k, 0):]) for k, v in Car.played.items()]; p.message(0, 18, pb((1, 4))); advance(300)
+        return allowed, max([abs(x) for b in new for x in struct.unpack("<%dh" % (len(b) // 2), b)], default=0)
+    start(); place(4); advance(2000); p = new_phone(); plug(p); check("up", session(p))
+    p.message(0, 18, pb((1, 1))); advance(600); allowed, loud = direction(p); check("over music it is heard", allowed and loud > 1000, (allowed, loud))
+    unplug(); advance(4000); p = new_phone(); plug(p); check("the cable out and in: the next session", session(p)); advance(300)
+    allowed, loud = direction(p); check("allowed and heard, with no music before it", allowed and loud > 1000, (allowed, loud, the_log()[-600:]))
+    n = len(p.got); Car.sound_free = False; tell_car(6, 0); advance(2000); Car.sound_free = True; tell_car(6, 1); advance(1500)
+    told = [m[0][1] for c, _, k, m in p.got[n:] if (c, k) == (0, 19)]; check("a call after it: a phone that never asked for music is not told that it has the sound again", 1 not in told, told)
+    p.message(0, 18, pb((1, 1))); advance(600); Car.sound_free = False; tell_car(6, 0); advance(400); check("a call takes the sound", p.last(0, 19)[0] == (1, 3), p.last(0, 19))
+    p.message(0, 18, pb((1, 4))); advance(2000); Car.sound_free = True; tell_car(6, 1); advance(800)
+    allowed, loud = direction(p); check("after the call: allowed and heard", allowed and loud > 1000, (allowed, loud, the_log()[-600:]))
 
 
 class Radio:                                             # for the stories of keep_radio: a phone that plays all the time, and what is heard of it

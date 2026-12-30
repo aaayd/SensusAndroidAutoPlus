@@ -23,6 +23,7 @@
  * All on one thread, map.c's (cluster.c's on an IHU 3.0), but for plane_check, plane_repair, plane_dare and plane_crash. */
 #include "unit.h"
 #include "strip.h"
+#include "cluster.h"
 
 enum { W = 640, H = 480, BYTES = W * H * 4 };
 enum { ORDER = 0x27D, PLACE = 0xF0, OURS = 0x20 };      /* the driver's numbers: the planes of the second output, four bits each */
@@ -56,7 +57,8 @@ static void *piece[2];
 static u8 *mem[2];
 static u32 *copy[2];                                   /* what is in mem, in memory that is quick to read. 0: there was none left, all is written every time */
 static int filled[2];                                  /* copy says what is there */
-static struct { u32 n, waited, put;  u32 left; } cost;            /* since the last line in the log: pictures, ms before the buffer was free, groups of 16 points written */
+static struct { u32 n, waited, helped, ms, cpu; } cost;    /* since the last line in the log: pictures, ms before the buffer was free, stripes of rows by the second painter, ms of painting, and ms the processor worked at it */
+static struct { u32 line[W] __attribute__((aligned(64))), wide[1936] __attribute__((aligned(64))); u32 put, left, near; } desk[2];      /* one for each who paints; the memory is slow to write in small pieces */
 static u32 phys[2], cars[2];                           /* ours, and the car's */
 static volatile int ours;                              /* the display may be reading our memory */
 static volatile int changing;                          /* between the last look at `stop` and the end of the write */
@@ -65,8 +67,6 @@ static int state;                                      /* 0 closed, 1 open, -1 i
 static int next, uncovered;                            /* uncovered: the navigation had hidden the plane and it was shown for us */
 static u32 frames, taken, slowest, last_at;
 static u32 taken_row, taken_at;                        /* how many times in a row, and when last */
-static u32 fade_start;                                  /* a day<->night change: the map dips through black over FADE ms so it does not flash. 0: none */
-#define FADE 600
 static volatile int hold;                              /* the last run ended while this was starting */
 static int marked;
 static int looked_ok;                                  /* the unit's library has all that is needed */
@@ -420,6 +420,8 @@ static int open_it(void)
   u32 both[4] = { phys[0], phys[1], cars[0], cars[1] };
   if (!keep(w, both, on_30() ? 16 : 8)) { DeleteFileW(w); return refuse("no note of it can be kept on the disk", 0, 0); }
   frames = taken = slowest = taken_row = 0; next = 0; last_at = GetTickCount() - REST; memset(&cost, 0, sizeof cost);
+  for (int i = 0; i < 2; i++) desk[i].put = desk[i].left = desk[i].near = 0;
+  if (on_30()) bands_open();
   return 1;
 }
 
@@ -427,11 +429,59 @@ static int open_it(void)
  * The display's memory is slow to write, and most of a map is one colour: only the groups of 16 points that are not in this buffer yet are
  * written. A few rows are written in any case, others each time, so that nothing wrong could stay. */
 enum { GROUPS = W / 16, ANYWAY = 32 };
+static u32 worked_ms(void)                             /* how long this thread has had a processor, other than how long it took; 0: the unit does not say */
+{
+  static int (*times)(HANDLE, u64 *, u64 *, u64 *, u64 *), asked;
+  u64 made, ended, kernel = 0, user = 0;
+  if (!asked) { asked = 1; times = dll_function(dll_load("coredll.dll"), "GetThreadTimes"); }
+  if (!times || !times((HANDLE)0x41 /* GetCurrentThread() */, &made, &ended, &kernel, &user)) return 0;
+  return ((u32)((kernel + user) >> 4)) / 625;          /* from 100 ns, without a division of 64 bits; only differences are used */
+}
+static struct {                                        /* one picture on its way into a buffer: made by paint, only read by those who paint its rows */
+  const cluster_picture *p;
+  u8 *to; u32 *was, *copy;                             /* the buffer; what is in it, 0: not known; where that is kept, 0: nowhere */
+  int turn, sized, still, left, top, ph, ox, oy, dw, dh, n, odd;
+  u32 frame;
+} job;
+static u16 from_x[W];                                  /* which of its points each point of the plane shows */
+static void paint_rows(int who, int first, int end)
+{
+  const cluster_picture *p = job.p;
+  u32 *line = desk[who].line, *wide = desk[who].wide, put = 0, near = 0;
+  for (int r = first; r < end; r++) {
+    u8 *to = job.to + r * W * 4;
+    u32 *was = job.was ? job.was + r * W : 0;
+    int anyway = (r + job.frame / 2) % ANYWAY == 0;
+    if (job.still && !anyway && strip_solid(r)) { desk[who].left++; continue; }      /* the song: there already, so its rows need not be converted, painted over and compared each time */
+    if (!job.sized) {
+      int c = (job.top + r) / 2 * p->uv_row + job.left / 2;
+      row_to_bgra(line, p->y + (job.top + r) * p->y_row + job.left, p->u + c, p->v + c, W);
+    } else if (r < job.oy || r >= job.oy + job.dh) for (int i = 0; i < W; i++) line[i] = 0xFF000000u;
+    else {
+      int row = job.top + (r - job.oy) * job.ph / job.dh, c = row / 2 * p->uv_row + job.left / 2;
+      row_to_bgra(wide, p->y + row * p->y_row + job.left, p->u + c, p->v + c, job.n);
+      for (int i = 0; i < job.ox; i++) line[i] = line[W - 1 - i] = 0xFF000000u;
+      for (int i = 0; i < job.dw; i++) line[job.ox + i] = wide[from_x[i] + job.odd < job.n ? from_x[i] + job.odd : job.n - 1];
+    }
+    if (job.turn) strip_row(r, line, 0, W);
+    u32 any = 0;
+    u64 other = !was || anyway ? ~0ull : on_30() ? row_moved(was, line, W, &any) : row_differs(was, line, W);
+    near += any;
+    for (int g = 0; g < GROUPS; g++) {
+      int from = g;
+      while (g < GROUPS && other >> g & 1) g++;
+      if (g == from) continue;
+      copy_fast(to + from * 64, line + from * 16, (size_t)(g - from) * 64);
+      if (job.copy) copy_fast(job.copy + r * W + from * 16, line + from * 16, (size_t)(g - from) * 64);
+      put += (u32)(g - from);
+      if (any) near -= (u32)(g - from);
+    }
+  }
+  __asm__ volatile("dsb" : : : "memory");              /* what this processor still holds back goes out before the display is turned to it */
+  desk[who].put += put; desk[who].near += near;
+}
 static void paint(int k, const cluster_picture *p, int turn)       /* the W x H in the middle, point for point, or a picture of another size fitted in; turn: our card over it */
 {
-  static u32 line[W] __attribute__((aligned(64)));     /* the memory is slow to write in small pieces */
-  static u32 wide_row[1920 + 16] __attribute__((aligned(64)));      /* a row of a picture of another size, before it is fitted */
-  static u16 from_x[W];                                /* which of its points each point of the plane shows */
   static int fit_w, fit_h, fit_fill, fit_dw, fit_dh;
   int left = ((p->w - W) / 2) & ~1, top = ((p->h - H) / 2) & ~1;
   int pw, ph, sized = session_map_size(&pw, &ph), ox = 0, oy = 0, n = W, odd = 0;
@@ -450,44 +500,13 @@ static void paint(int k, const cluster_picture *p, int turn)       /* the W x H 
     if (left + n > p->w) n = (p->w - left) & ~15;
     if (n < 16) n = 16;                                /* plane_draw takes nothing narrower than 64 */
   }
-  u8 *to = mem[k];
-  u32 *was = copy[k];
-  int dim = 256;                                       /* day<->night: dip through black. 256: full, 0: black */
-  if (fade_start) {
-    u32 e = GetTickCount() - fade_start; int half = FADE / 2;
-    if ((int)e < 0) e = 0;                             /* the start is made odd, so it can lie a millisecond ahead */
-    if (e >= FADE) fade_start = 0; else { int d = (int)e - half; dim = (d < 0 ? -d : d) * 256 / half; }
-  }
   static u32 look_in[2];                               /* how our own rows look in each buffer; 0: not known */
-  u32 look = turn && dim == 256 ? strip_look() : 0;
-  int still = look && was && filled[k] && look_in[k] == look;
-  for (int r = 0; r < H; r++, to += W * 4) {
-    int anyway = (r + frames / 2) % ANYWAY == 0;
-    if (still && !anyway && strip_solid(r)) { was += W; cost.left++; continue; }      /* the song: there already, so its rows need not be converted, painted over and compared each time */
-    if (!sized) {
-      int c = (top + r) / 2 * p->uv_row + left / 2;
-      row_to_bgra(line, p->y + (top + r) * p->y_row + left, p->u + c, p->v + c, W);
-    } else if (r < oy || r >= oy + fit_dh) for (int i = 0; i < W; i++) line[i] = 0xFF000000u;
-    else {
-      int row = top + (r - oy) * ph / fit_dh, c = row / 2 * p->uv_row + left / 2;
-      row_to_bgra(wide_row, p->y + row * p->y_row + left, p->u + c, p->v + c, n);
-      for (int i = 0; i < ox; i++) line[i] = line[W - 1 - i] = 0xFF000000u;
-      for (int i = 0; i < fit_dw; i++) line[ox + i] = wide_row[from_x[i] + odd < n ? from_x[i] + odd : n - 1];
-    }
-    if (turn) strip_row(r, line, 0, W);
-    if (dim < 256) for (int i = 0; i < W; i++) { u32 x = line[i]; line[i] = 0xFF000000u | ((x & 0xFF) * dim >> 8) | ((((x >> 8) & 0xFF) * dim >> 8) << 8) | ((((x >> 16) & 0xFF) * dim >> 8) << 16); }
-    u64 other = dim < 256 || !was || !filled[k] || anyway ? ~0ull : row_differs(was, line, W);
-    for (int g = 0; g < GROUPS; g++) {
-      int from = g;
-      while (g < GROUPS && other >> g & 1) g++;
-      if (g == from) continue;
-      copy_fast(to + from * 64, line + from * 16, (size_t)(g - from) * 64);
-      if (was) copy_fast(was + from * 16, line + from * 16, (size_t)(g - from) * 64);
-      cost.put += (u32)(g - from);
-    }
-    if (was) was += W;
-  }
-  filled[k] = was != 0; look_in[k] = look;
+  u32 look = turn ? strip_look() : 0;
+  job.copy = copy[k]; job.p = p; job.to = mem[k]; job.was = filled[k] ? copy[k] : 0; job.turn = turn; job.sized = sized; job.frame = frames;
+  job.still = look && job.was && look_in[k] == look;
+  job.left = left; job.top = top; job.ph = ph; job.ox = ox; job.oy = oy; job.dw = fit_dw; job.dh = fit_dh; job.n = n; job.odd = odd;
+  if (on_30()) cost.helped += bands_paint(paint_rows, H); else paint_rows(0, 0, H);
+  filled[k] = copy[k] != 0; look_in[k] = look;
 }
 
 static int give_up(const char *why, u32 a, u32 b)
@@ -496,8 +515,6 @@ static int give_up(const char *why, u32 a, u32 b)
   let_go(); mark(0); state = -1;
   return 0;
 }
-
-void plane_fade(void) { fade_start = GetTickCount() | 1; }      /* a day<->night change: dip the live map through black so the switch does not flash */
 
 int plane_draw(const cluster_picture *p, int turn)     /* 0: it does not work, now and until plane_forget */
 {
@@ -512,8 +529,9 @@ int plane_draw(const cluster_picture *p, int turn)     /* 0: it does not work, n
     t = GetTickCount();
   }
   if (frames && t - last_at < REST) { cost.waited += REST - (t - last_at); Sleep(REST - (t - last_at)); }      /* the other buffer may be on the display still */
+  u32 begun = GetTickCount(), worked = worked_ms();
   paint(next, p, turn);
-  cost.n++;
+  cost.ms += GetTickCount() - begun; worked = worked_ms() - worked; if (worked < 10000) cost.cpu += worked; cost.n++;
   /* only now, so that next to nothing can happen between this look and the change */
   if (!read_register(FIRST, &a) || !read_register(SECOND, &b) || !read_register(ORDER, &order)) return give_up("the display's driver does not answer", GetLastError(), 0);
   if (ours && !(is_ours(a) && is_ours(b))) {           /* the unit has set up its display anew, or another program does what we do */
@@ -551,8 +569,11 @@ int plane_draw(const cluster_picture *p, int turn)     /* 0: it does not work, n
   if (!frames++) LOG("[plane] the first frame is given, after %u ms", t);
   if (frames == 30) mark(0);
   if (frames % 900 == 30) {
-    LOG("[plane] %u frames, taken back %u times, the slowest took %u ms; %u of 100 points written, %u ms waited for each; %u of 100 rows left as they were", frames, taken, slowest, cost.put / (cost.n * (GROUPS * H / 100)), cost.waited / cost.n, cost.left / (cost.n * H / 100));
+    u32 all = cost.n * (GROUPS * H / 100);
+    LOG("[plane] %u frames, taken back %u times, the slowest took %u ms; %u of 100 points written, %u ms waited for each; %u of 100 rows left as they were", frames, taken, slowest, (desk[0].put + desk[1].put) / all, cost.waited / cost.n, (desk[0].left + desk[1].left) / (cost.n * H / 100));
+    LOG("[plane] painting took %u ms for each, %u of them at work; %u of 100 rows by the second painter; %u of 100 points were others by so little that they were left", cost.ms / cost.n, cost.cpu / cost.n, cost.helped * 100 / (cost.n * (H / 16)), (desk[0].near + desk[1].near) / all);
     memset(&cost, 0, sizeof cost);
+    for (int i = 0; i < 2; i++) desk[i].put = desk[i].left = desk[i].near = 0;
   }
   return 1;
 }

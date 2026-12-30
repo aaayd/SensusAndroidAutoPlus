@@ -35,3 +35,22 @@ u64 row_differs(const u32 *a, const u32 *b, int n)
   }
   return r;
 }
+
+/* As row_differs, but a point whose colours are all within NEAR of what is there is left as it is: a film's still parts tremble by a step or two from
+ * picture to picture, which nobody sees and which would all be written. a: what is really on the display, so that small steps never add up. any: how
+ * many of the groups are not the very same */
+u64 row_moved(const u32 *a, const u32 *b, int n, u32 *any)
+{
+  const uint8x16_t near = vdupq_n_u8(3);
+  u64 r = 0;
+  for (int i = 0; i < n; i += 16, a += 16, b += 16) {
+    uint8x16_t d = vabdq_u8(vld1q_u8((const u8 *)a), vld1q_u8((const u8 *)b));
+    for (int k = 4; k < 16; k += 4) d = vmaxq_u8(d, vabdq_u8(vld1q_u8((const u8 *)(a + k)), vld1q_u8((const u8 *)(b + k))));
+    const uint32x4_t same = vreinterpretq_u32_u8(d), far = vreinterpretq_u32_u8(vcgtq_u8(d, near));
+    const uint32x2_t s = vorr_u32(vget_low_u32(same), vget_high_u32(same)), f = vorr_u32(vget_low_u32(far), vget_high_u32(far));
+    if (!(vget_lane_u32(s, 0) | vget_lane_u32(s, 1))) continue;
+    ++*any;
+    if (vget_lane_u32(f, 0) | vget_lane_u32(f, 1)) r |= 1ull << (i >> 4);
+  }
+  return r;
+}

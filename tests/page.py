@@ -162,6 +162,7 @@ was = {k: root.property(k) for k in ("sign", "guiding", "turn", "stage", "projec
 signs = lambda: [o.property("visible") for n in ("turnSign", "bannerSign") for o in root.findChildren(QObject, n)]
 put(guiding=1, turn="Side Street", stage=6, sign=2, **SMALL); view.grabWindow(); some = any(signs()); shot("3-turn-named"); put(sign=0); view.grabWindow(); none = not any(signs()); shot("3-turn-unnamed"); check("a turn that the phone does not name has no arrow, others have", some and none, (some, none)); put(**was); put(**FULL); leaf(1)
 put(oldUnit=1); check("which an IHU 3.0 is not offered", find("Portrait") is None and find("1080p") is not None); put(oldUnit=0)
+put(fixedPicture=1); check("a unit that shows one size at 30 whatever is chosen: neither is offered, the rest is", not any(find(n) for n in ("Resolution", "FPS")) and all(find(n) for n in ("Theme", "Size", "Full screen"))); shot("2-settings-3.0"); put(fixedPicture=0)
 put(resolution=720, fps=30, connected=1); commands.clear(); tap(*find("480p")); check("another resolution, with a phone: the question", commands == [(3, 480)] and ask() == 2, (commands, ask())); tap(*find("Later"))
 commands.clear(); tap(*find("60")); check("other FPS too", commands == [(4, 60)] and ask() == 2, (commands, ask())); tap(*find("Later"))
 commands.clear(); tap(*find("720p")); tap(*find("30")); check("what is used already: nothing", not commands and ask() == 0, (commands, ask())); put(connected=0)

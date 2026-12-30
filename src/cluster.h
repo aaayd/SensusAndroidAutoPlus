@@ -18,6 +18,10 @@ void cluster_end(int ms);                              /* stop, and wait at most
 
 int  cluster_turn(void);                               /* puts the next turn into strip.c, for the thread that draws the map: map.c's on a 3.2. 1: there is one */
 
+/* bands.c: a picture painted by two threads, for plane.c on an IHU 3.0 */
+int  bands_open(void);                                  /* 1 = there is a second painter */
+u32  bands_paint(void (*fn)(int who, int from, int to), int rows);     /* who: 0 the caller, 1 the helper. Back when all is painted; how many stripes of 16 rows the helper did */
+
 /* clusterdec.c: one thread uses it: cluster.c's on an IHU 3.0, map.c's on the others */
 int  clusterdec_open(void);                             /* 1 = ready */
 int  clusterdec_push(const u8 *p, u32 n, cluster_picture *out);     /* start codes in front. 1 = a picture, valid until the next call; 0 = none yet; -1 = broken: needs a key frame */
