@@ -105,6 +105,9 @@ Item {
     property int mapZoom: 100                       // of the live map, in percent: more is nearer
     property int mapTouch: 0                        // 1: a test, the zoom is two buttons that send a pinch to the phone at once
     property int hudGuidance: 0                     // 1: the next turn on the windscreen's head-up display, in a car that has one
+    property int hudWay: 0                          // how it gets there. 0: by the helper inside the car's DIMManager, 1: asked from outside over the car's queue
+    property int hudAhead: 10                       // with hudWay 1: how many seconds before a turn it is shown there; 0: all the time
+    property int hudState: 0                        // with hudWay 1: what became of it, see HUDOUT_... in src/unit.h
     property int carPosition: 0                     // 1: the phone is offered the position from the car's own GPS; not on an IHU 3.0
     property int turnPictures: 1                    // 1: a roundabout is shown with the navigation app's own picture
     property int voiceVolume: 175                   // how loud directions and the assistant are beside the music, in percent of how the phone sends them
@@ -387,7 +390,24 @@ Item {
                     objectName: "turnCard"; visible: rows.mapped; width: parent.width; height: 80
                     Choice { width: parent.width; height: 80; name: "Turn by turn"; values: [0, 1]; texts: ["Ours", "App's"]; now: plane.turnCard; onPicked: plane.command(25, value) }
                 }
-                Flip { objectName: "hudGuidance"; width: parent.width; height: 84; name: "Head-up display"; hint: "The next turn, in a car that has one"; now: plane.hudGuidance; onPicked: plane.command(29, value) }
+                Flip {
+                    objectName: "hudGuidance"; width: parent.width; height: 84; name: "Head-up display"; now: plane.hudGuidance; onPicked: plane.command(29, value)
+                    reserve: hudMore.visible ? hudMore.width + 16 : 0
+                    hint: !now || plane.hudWay === 0 ? "The next turn, in a car that has one" : plane.hudState === 1 || plane.hudState === 4 ? "Off and on to retry"
+                        : plane.hudState === 2 ? "This car has none" : plane.hudState === 3 ? "Not for this car" : plane.hudState === 5 ? "Looking at the car"
+                        : plane.hudState === 7 ? "The turn is shown" : "Ready"
+                    Row {                          // only when it is on: which of the two ways, and with the one from outside how long before a turn
+                        id: hudMore; objectName: "hudMore"; visible: plane.hudGuidance === 1
+                        anchors { right: parent.right; rightMargin: 128; verticalCenter: parent.verticalCenter } spacing: 10
+                        Press {
+                            objectName: "hudAhead"; visible: plane.hudWay === 1; width: 156; height: 56
+                            property variant steps: [10, 20, 30, 60, 0]
+                            label: plane.hudAhead > 0 ? plane.hudAhead + " s before" : "Always"
+                            onHit: { var at = 0; for (var i = 0; i < steps.length; i++) if (steps[i] === plane.hudAhead) at = i; plane.command(33, steps[(at + 1) % steps.length]) }
+                        }
+                        Press { objectName: "hudWay"; width: 124; height: 56; label: plane.hudWay === 1 ? "Queue" : "Helper"; onHit: plane.command(32, plane.hudWay === 1 ? 0 : 1) }
+                    }
+                }
             }
         }
 

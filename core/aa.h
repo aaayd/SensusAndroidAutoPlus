@@ -21,7 +21,7 @@ enum aa_event {
   AA_EV_AUDIO_FOCUS,                                   /* a: 1 gain, 2 for a moment, 3 for a moment and others may go on softly, 4 release */
   AA_EV_MIC,                                           /* a: 1 open, 0 close */
   AA_EV_TURN,                                          /* a: aa_sign, b: 1 the phone guides, 0 it does not, text: what to do, or the street */
-  AA_EV_DISTANCE,                                      /* text: how far it is to there, "350 m" */
+  AA_EV_DISTANCE,                                      /* text: how far it is to there, "350 m". a: in metres, 0: not said (the phone leaves 0 out); b: in how many seconds, as the phone reckons, 0: not said */
   AA_EV_SONG,                                          /* a: 0 the title, 1 who plays it, 2 the album, text */
   AA_EV_PLAYING,                                       /* a: 1 it plays, 0 it does not */
   AA_EV_MAP,                                           /* a: 1 the small map starts, 0 it stops */
@@ -31,6 +31,9 @@ enum aa_event {
   AA_EV_EXIT                                           /* a: the next turn is a roundabout that is left at this exit, 0: it is not, or the phone does not say. b: the angle the phone gave
                                                           with it, 1 to 360, 0: none, as with most. Before its AA_EV_TURN,
                                                           and only when it changes; an AA_EV_TURN with b 0 ends it too */
+  , AA_EV_KIND                                         /* a: the kind of the next turn in the phone's own numbers of the newer messages, 1: the start of a route ("head north"), 0: not said.
+                                                          Before its AA_EV_TURN */
+  , AA_EV_AGAIN                                        /* after an AA_EV_TURN with b 0 the phone says that it guides, before it names a turn: as a rule it is the same route still (as pull request 50 has it) */
 };
 enum aa_sign { AA_SIGN_NONE, AA_SIGN_STRAIGHT, AA_SIGN_LEFT, AA_SIGN_RIGHT, AA_SIGN_SLIGHT_LEFT, AA_SIGN_SLIGHT_RIGHT, AA_SIGN_SHARP_LEFT, AA_SIGN_SHARP_RIGHT,
                AA_SIGN_U_LEFT, AA_SIGN_U_RIGHT, AA_SIGN_FORK_LEFT, AA_SIGN_FORK_RIGHT, AA_SIGN_MERGE, AA_SIGN_ROUND_LEFT, AA_SIGN_ROUND_RIGHT, AA_SIGN_FERRY,

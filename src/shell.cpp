@@ -196,7 +196,9 @@ public:
     case 21: g_set.live_fill = v != 0; break;           /* a picture of a size of its own over all of the plane, or in its own shape. Not on the page: Full fills */
     case 25: g_set.map_card = v != 0; break;           /* the next turn on the live map: our card, or the one the phone draws into its map itself; at the next connection */
     case 28: g_set.car_position = v != 0; break;       /* where the car is, from the phone's own GPS or from the car's; at the next connection */
-    case 29: g_set.hud_guidance = v != 0; hud_dare(); hud_start(); break;      /* the head-up display; chosen anew, a try that ended badly is forgotten */
+    case 29: g_set.hud_guidance = v != 0; hud_dare(); hud_start(); hudout_dare(); hudout_start(); break;      /* the head-up display; chosen anew, a try that ended badly is forgotten. Which of the two ways: hud_way */
+    case 32: g_set.hud_way = v != 0; hud_dare(); hud_start(); hudout_dare(); hudout_start(); break;      /* 1: the head-up display is asked from outside (hudout.c), 0: by the helper inside DIMManager (hud.c). The other one takes its turn away by itself */
+    case 33: if (v < 0 || v > 120) return; g_set.hud_ahead = v; break;      /* hud_way 1: how many seconds before a turn the head-up display shows it; 0: all the time. At once */
     case 30: if (v < 60 || v > 170) return; g_set.live_dpi = 140 * v / 100; break;      /* the live map's zoom in percent, 84 to 238 dpi: Google Maps goes by the size in dp; at the next connection */
     case 31: session_map_pinch(v > 0); return;         /* the test with live_map_touch */
     case 24: g_set.turn_pictures = v != 0; break;      /* roundabouts with the navigation app's own picture; at the next connection */
@@ -446,6 +448,7 @@ private:
     static int room_said = 0;
     if (session_map_low() != room_said) { room_said = session_map_low(); set("songRoom", room_said); }
     if (car_display_view() != view_said) { view_said = car_display_view(); set("mapView", view_said); }
+    if (hudout_status() != hud_said) { hud_said = hudout_status(); set("hudState", hud_said); }
     if (!same(u.phone, said.phone)) set("phone", u.phone);
     if (u.stage != said.stage) set("stage", u.stage);
     if (u.connected != said.connected) set("connected", u.connected);
@@ -464,7 +467,7 @@ private:
   void showSettings()
   {
     told_size = resolution(); told_taken = settings_taken;
-    set("resolution", resolution()); set("fps", g_set.fps); set("size", g_set.size); set("dpi", g_set.dpi); set("dpiNormal", session_dpi_normal()); set("oldUnit", ihu30()); set("mapHeld", plane_held() || (old_unit() && clusterout_held())); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display); set("map", g_set.map); set("fullScreen", g_set.full); set("transparency", g_set.card_transparency); set("picturesAhead", g_set.unacked); set("mapArea", g_set.live_area); set("voiceSource", g_set.guidance_source); set("voiceVolume", g_set.voice_volume); set("turnPictures", g_set.turn_pictures); set("carPosition", g_set.car_position); set("hudGuidance", g_set.hud_guidance); set("turnCard", g_set.map_card); set("oldUnit30", old_unit()); set("fixedPicture", video_plane()); set("mapWidth", g_set.live_w); set("mapHeight", g_set.live_h);
+    set("resolution", resolution()); set("fps", g_set.fps); set("size", g_set.size); set("dpi", g_set.dpi); set("dpiNormal", session_dpi_normal()); set("oldUnit", ihu30()); set("mapHeld", plane_held() || (old_unit() && clusterout_held())); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display); set("map", g_set.map); set("fullScreen", g_set.full); set("transparency", g_set.card_transparency); set("picturesAhead", g_set.unacked); set("mapArea", g_set.live_area); set("voiceSource", g_set.guidance_source); set("voiceVolume", g_set.voice_volume); set("turnPictures", g_set.turn_pictures); set("carPosition", g_set.car_position); set("hudGuidance", g_set.hud_guidance); set("hudWay", g_set.hud_way); set("hudAhead", g_set.hud_ahead); hud_said = hudout_status(); set("hudState", hud_said); set("turnCard", g_set.map_card); set("oldUnit30", old_unit()); set("fixedPicture", video_plane()); set("mapWidth", g_set.live_w); set("mapHeight", g_set.live_h);
     set("version", APP_VERSION);
     set("mapSong", g_set.map_song); set("songAlone", g_set.song_alone); set("mapZoom", (g_set.live_dpi * 100 + 70) / 140); set("mapTouch", g_set.live_touch);
   }
@@ -510,6 +513,7 @@ private:
   int asked_closed, asked_open, given;
   unsigned born, tick;                                 /* slept */
   int clock;
+  int hud_said;                                        /* hudout.c's state as the page has it */
 };
 
 static void shell_static_metacall(QObject *o, QMetaObject::Call c, int id, void **a)

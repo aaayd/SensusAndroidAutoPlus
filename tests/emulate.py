@@ -17,6 +17,7 @@ import sys
 import time
 
 from PIL import Image
+import zlib
 from unicorn import Uc, UcError, UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_THUMB
 from unicorn.arm_const import *
 
@@ -385,6 +386,8 @@ def on_call(_uc, at, _size, _):
             if name == "AAProdigy_view" and STORY == "109": pass
             elif name in Usb.events: events.pop(r); r = Usb.events[name]
             else: Usb.events[name] = r
+        elif arg(3) and wstr(arg(3)) in Fdb.names:           # DIMManager's own two: the same event for everybody, and there only in a unit that has the queue
+            if Fdb.here: events.pop(r); files.pop(r); r = Fdb.names[wstr(arg(3))]; files[r] = None; last_error = 183
         elif arg(3): last_error = 0 if wstr(arg(3)).startswith("AVCDEC") and not Car.decodes else 183; Usb.events[wstr(arg(3))] = r; assert wstr(arg(3)) in ("AOA_DEVICEATTACH_EVENT", "AOA_DATA_RECV_EVENT", "AOA_AOAPCMD_COMPLETE_EVENT") or wstr(arg(3)).startswith("AVCDEC"), "the car's app needs to hear this one"
     elif n == "WaitForMultipleObjects":
         hs = [u32(arg(1) + 4 * i) for i in range(arg(0))]; ms = arg(3); assert not arg(2)
@@ -406,7 +409,7 @@ def on_call(_uc, at, _size, _):
     elif n == "InitializeCriticalSection": pass
     elif n == "CeGenRandom": uc.mem_write(arg(1), rnd.randbytes(arg(0))); r = 1
     elif n == "GetSystemTime": uc.mem_write(arg(0), struct.pack("<8H", 2026, 12, 6, 26, 9, 5, 7, 0))
-    elif n == "CreateMutexW": r = handle("mutex"); mutexes[r] = None; last_error = 0
+    elif n == "CreateMutexW": r = handle("mutex"); mutexes[r] = None; last_error = 183 if arg(2) and wstr(arg(2)) == "UI_FUNCDB_QUEUE_SYNC_FUNCTION_14" and Fdb.here else 0
     elif n == "ReleaseMutex": assert mutexes[arg(0)] is current; mutexes[arg(0)] = None; r = 1
     elif n == "MoveFileW":
         a, b = real(wstr(arg(0))), real(wstr(arg(1)))
@@ -415,12 +418,19 @@ def on_call(_uc, at, _size, _):
     elif n == "CreateFileMappingW":                      # only what the unit has made may be opened; nothing new may stay
         assert arg(0) == 0xFFFFFFFF and arg(2) == 4
         if wstr(arg(5)) == "AAProdigy_hud": assert arg(4) == 4096; Hud.at = Hud.at or alloc(4096); shared["AAProdigy_hud"] = Hud.at
+        if wstr(arg(5)) == "UI_FUNCDB_QUEUE_FUNCTION_14" and Fdb.here and not Fdb.at:
+            assert arg(4) == 0x10410; Fdb.at = alloc(0x10410); w32(Fdb.at, 0x10410, 0x10400, 0, 0, Fdb.left, 0); shared["UI_FUNCDB_QUEUE_FUNCTION_14"] = Fdb.at; every.append(Fdb.live); Fdb.held = Fdb.left == 4
         r = handle(None); maps[r] = shared.get(wstr(arg(5))); last_error = 183 if maps[r] else 0
-    elif n == "MapViewOfFile": r = maps[arg(0)]; assert arg(1) == 4 or (arg(1) == 6 and r == Hud.at), "only for reading"
-    elif n == "OpenProcess": assert arg(2) == 0x777; r = handle("DIMManager")
+    elif n == "MapViewOfFile": r = maps[arg(0)]; assert arg(1) == 4 or (arg(1) == 6 and r == Hud.at) or (r and r == Fdb.at), "only for reading"
+    elif n == "OpenProcess": assert arg(2) == 0x777; Fdb.opens.append(arg(0)); r = handle("DIMManager"); Fdb.wide[r] = arg(0) == 0x1F0FFF
+    elif n == "ReadProcessMemory":                       # of DIMManager only, a word at a time: what Fdb.memory has. Fdb.narrow False: only a handle that was opened for everything reads
+        assert files[arg(0)] == "DIMManager" and arg(3) == 4, (files[arg(0)], arg(3)); Fdb.reads.append(arg(1))
+        if arg(1) in Fdb.memory and (Fdb.narrow or Fdb.wide[arg(0)]): w32(arg(2), Fdb.memory[arg(1)]); w32(arg(4), 4); r = 1
+        else: w32(arg(4), 0); last_error = 8
+    elif n == "GetModuleFileNameW" and files.get(arg(0)) == "DIMManager": wput(arg(1), Fdb.FILE); r = len(Fdb.FILE)
     elif n == "CeLoadLibraryInProcess":
         assert files[arg(0)] == "DIMManager"; Hud.loads.append(wstr(arg(1))); Hud.marked = os.path.exists(os.path.join(DATA, "hud.try")); Hud.runs = Hud.loadable; r = 0x5550000 if Hud.loadable else 0; last_error = 193
-    elif n.startswith("?GetHeadUpDisplay"): Hud.asked += 1; r = Hud.kind
+    elif n.startswith("?GetHeadUpDisplay"): Hud.asked += 1; r = Fdb.kind if Fdb.here else Hud.kind
     elif n == "UnmapViewOfFile": assert arg(0) in shared.values(); r = 1
     elif n == "GetLastError": r = last_error
     elif n == "SetLastError": last_error = arg(0)
@@ -500,7 +510,7 @@ def on_call(_uc, at, _size, _):
     elif n in ("CreateToolhelp32Snapshot",): r = handle([arg(0)])
     elif n in ("Process32First", "Process32Next", "Module32First", "Module32Next"):
         s = files[arg(0)]
-        have = (["nk.exe", "QtArbiter.exe", "AAProdigy.exe"] + (["AndroidAuto.exe"] if Usb.stock else []) + (["DIMManager.exe"] if Hud.there else [])) if n[0] == "P" else ["AAProdigy.exe", "Qt5Core.dll"]
+        have = (["nk.exe", "QtArbiter.exe", "AAProdigy.exe"] + (["AndroidAuto.exe"] if Usb.stock else []) + (["DIMManager.exe"] * Fdb.runs if Fdb.here else ["DIMManager.exe"] if Hud.there else [])) if n[0] == "P" else ["AAProdigy.exe", "Qt5Core.dll"]
         i = 0 if n.endswith("First") else s[1]
         s[1:] = [i + 1]
         if i < len(have):
@@ -1006,6 +1016,86 @@ SHARED = os.path.join(UNIT, "HDD3", "homebrew", "logs", "AAProdigy")
 shared, maps = {}, {}
 
 
+def queue_held(): return any(v is current for v in mutexes.values())
+
+
+class Fdb:
+    """DIMManager's end of its queue 14 ("FunctionDB"), as sensus-hud-research describes it and as it was seen to behave in a car (docs/HUD-OUTSIDE.md): for src/hudout.c and src/hudcar.c.
+    The idea of this stand-in is pull request 50's. here: the unit has the queue at all. What it does with a request is what the car was seen to do:
+    a sign is drawn `draws` ms after it was asked for, and then a request of one word, 00008000, passes through the queue; "show" with a sign that is
+    not drawn yet is left out altogether, and what is shown stays; a sign that is forgotten while it is shown is counted as a flash."""
+    here, at, takes, held, kind, runs, draws, left, mute = False, 0, True, False, 5, 1, 600, 0, False      # left 4: a request that was done and never let go lies in the queue; mute: the car's word is not seen
+    calls, slots, shown, seen, ignored, flashes, wrong, words = [], {}, None, [], [], [], [], []
+    memory, reads, wide, narrow = {}, [], {}, True       # what of DIMManager's memory can be read from outside: the three words that say which build it is
+    names, FILE, opens = {"UI_FUNCDB_SERVER_FUNCWAIT_14": 0, "EVHANDLER_EVNAME_DIMMANAGER.EXE": 0}, "\\SD2\\APL\\DIMManager.exe", []      # opens: what DIMManager was opened for
+
+    def on(kind=5, date=0x60F0631F, good=True, build=0):
+        """the unit has a head-up display of this kind, and a DIMManager that is build 0 (an IHU 3.2's), 1 (an IHU 3.0's) or None (another): its service, the window of that, and whose table of
+        functions the window begins with, as pull request 56 reads them. Its file has the date and the sum of the one that was tried in a car: a file of nothing, made to have that sum"""
+        Fdb.here, Fdb.kind = True, kind
+        service, table = ((0x165244, 0x96864), (0x160A4C, 0x9395C))[build or 0]
+        Fdb.memory = {service: 0x2A0000, 0x2A0030: 0x2B0000, 0x2B0000: table if build is not None else 0x97000}
+        for name in Fdb.names: Fdb.names[name] = handle(None); events[Fdb.names[name]] = False
+        code = bytearray(0x82D70)
+        if good:                                         # the last four bytes so that the CRC-32 of all of it is the known one
+            table = [0] * 256
+            for i in range(256):
+                v = i
+                for _ in range(8): v = v >> 1 ^ 0xEDB88320 if v & 1 else v >> 1
+                table[i] = v
+            back = {v >> 24: (i, v) for i, v in enumerate(table)}
+            want, have = 0x6B0DACAB ^ 0xFFFFFFFF, zlib.crc32(bytes(code[:-4])) ^ 0xFFFFFFFF
+            idx = []
+            for _ in range(4): i, v = back[want >> 24]; idx.append(i); want = ((want ^ v) << 8) & 0xFFFFFFFF
+            for k, i in enumerate(reversed(idx)): code[-4 + k] = (have ^ i) & 0xFF; have = have >> 8 ^ table[(have ^ code[-4 + k]) & 0xFF]
+            assert zlib.crc32(bytes(code)) == 0x6B0DACAB
+        head = bytearray(0x400); head[0:2] = b"MZ"; struct.pack_into("<I", head, 0x3C, 0x80); head[0x80:0x84] = b"PE\0\0"
+        struct.pack_into("<I", head, 0x88, date); struct.pack_into("<H", head, 0x94, 0xE0); struct.pack_into("<3I", head, 0x80 + 24 + 0xE0 + 12, 0x1000, len(code), 0x400)
+        os.makedirs(os.path.dirname(real(Fdb.FILE)), exist_ok=True); open(real(Fdb.FILE), "wb").write(bytes(head) + bytes(code))
+
+    def say(first=0x8000, n=4, after=0): Fdb.words.append((now + after, first, n))      # a request of somebody else passes through, as the car's word does
+
+    def live():
+        if not Fdb.at: return
+        seen, wake = (Fdb.names[n] for n in Fdb.names); state = u32(Fdb.at + 16)
+        if Fdb.held:                                     # it waits until its caller has seen that the request is done
+            if events[seen]:
+                events[seen] = False; Fdb.held = False
+                if u32(Fdb.at + 16): Fdb.wrong.append("let go with the state %d" % u32(Fdb.at + 16)); w32(Fdb.at + 16, 0)
+            return
+        if events[wake] and Fdb.takes:
+            events[wake] = False
+            if state != 1: return
+            n = u32(Fdb.at + 8); assert u32(Fdb.at + 12) == 0 and n % 4 == 0 and 0 < n <= 0x10400, n
+            if not queue_held(): pass                    # the writer has given the lock back by now, as the car's HMI does
+            w = struct.unpack("<%dI" % (n // 4), uc.mem_read(Fdb.at + 20, n)); w32(Fdb.at + 12, n); w32(Fdb.at + 16, 4); Fdb.held = True; Fdb.do(w)
+            return
+        if state == 0 and Fdb.words and Fdb.words[0][0] <= now and not queue_held():
+            _, first, n = Fdb.words.pop(0); w32(Fdb.at + 8, n, n, 0, first)
+
+    def do(w):
+        Fdb.calls.append((int(now), w[0] & 0xFFFF))
+        if Hud.at and Hud.runs and u32(Hud.at + 44): Fdb.wrong.append((int(now), "a request from outside while the helper has something on the displays"))
+        if w[0] == 0x000E000D:                           # draw
+            assert len(w) == 363 and w[67] == 1 and w[292] <= 8, (len(w), w[67], w[292])
+            Fdb.slots[w[68]] = dict(at=now + Fdb.draws, symbol=w[70], route=w[72], left=w[74], direction=w[76], lanes=w[292], kinds=w[86:86 + w[85]]); Fdb.mute or Fdb.say(after=Fdb.draws)
+        elif w[0] == 0x000E000F:                         # forget
+            assert len(w) == 2
+            if Fdb.shown and Fdb.shown["sign"] and Fdb.shown["key"] <= w[1]: Fdb.flashes.append((int(now), "the sign that is shown is forgotten"))
+            for k in [k for k in Fdb.slots if k <= w[1]]: del Fdb.slots[k]
+        elif w[0] == 0x000E0004:                         # show
+            if not w[2]: Fdb.shown = None; Fdb.seen.append((int(now), None)); return
+            o, names = 102, []
+            for i in range(16): n = w[o]; t = struct.pack("<%dI" % ((n + 1) // 2), *w[o + 1:o + 1 + (n + 1) // 2]); names.append(t[:2 * n].decode("utf-16le")); assert w[86 + i] == n; o += 1 + (n + 1) // 2
+            assert len(w) == o + 5 and w[4] == 10 and w[6:16] == tuple(range(1, 11)), (len(w), o)
+            key, sign = w[o], w[o + 1] == 1
+            if sign and (key not in Fdb.slots or Fdb.slots[key]["at"] > now): Fdb.ignored.append((int(now), key)); return      # not drawn: the car leaves everything as it is
+            new = dict(key=key, sign=Fdb.slots[key] if sign else None, label=names[0], far=names[1], road=names[2], line=names[7], hud_lanes=w[31] if sign else 0, dim_lanes=w[26] if sign else 0)
+            if new != Fdb.shown: Fdb.seen.append((int(now), new))
+            Fdb.shown = new
+        else: assert 0, hex(w[0])
+
+
 def unit_memory(name, n):
     """as NProcSharedMemory makes it: its size first, then what a program gets to see. Returns the address of that"""
     a = shared[name] = alloc(n + 4); w32(a, n); return a + 4
@@ -1202,6 +1292,7 @@ def story_1():
     check("and the same lines (%d of %d bytes)" % (len(rest), len(a)), a.endswith(rest[-2000:]) and len(rest) > len(a) * .8)
     private = [w for w in (b"R58M12345", b"Secret", b"Main Street", b"Pixel", b"Google", b"test head unit", b"test phone", b"PRIVATE", b"11:22:33") if w in s or w in a]
     check("nothing private in either", not private, private)
+
 
 
 def story_2():
@@ -3094,6 +3185,139 @@ def story_158():
     p.message(0, 18, pb((1, 1))); advance(600); Car.sound_free = False; tell_car(6, 0); advance(400); check("a call takes the sound", p.last(0, 19)[0] == (1, 3), p.last(0, 19))
     p.message(0, 18, pb((1, 4))); advance(2000); Car.sound_free = True; tell_car(6, 1); advance(800)
     allowed, loud = direction(p); check("after the call: allowed and heard", allowed and loud > 1000, (allowed, loud, the_log()[-600:]))
+
+
+# ---- the head-up display over DIMManager's queue (src/hudout.c, with hud_way = 1): from 160 on ----
+def hud_route(seconds=None, more=""):
+    """a unit with a head-up display and the known DIMManager, the setting on, and a phone that is connected. What the phone says: step, far, state"""
+    Fdb.on(); os.makedirs(DATA, exist_ok=True)
+    open(os.path.join(DATA, "settings.txt"), "a", newline="").write("hud_guidance = 1\r\nhud_way = 1\r\n" + ("" if seconds is None else "hud_seconds = %d\r\n" % seconds) + more)
+    start(); place(4); advance(5000); log = the_log()
+    check("the car is looked at first: its head-up display, and which DIMManager it is, as pull request 56 tells it", "the car says head-up display 5" in log and "the car's DIMManager is an IHU 3.2's, of 2021-07-15, by its window" in log and props["hudState"] == 6, (props["hudState"], [l for l in log.split("\n") if "[hudout]" in l]))
+    p = new_phone(); plug(p); check("up", session(p)); advance(1000)
+    check("before the phone guides nothing is asked of DIMManager", not Fdb.calls and Fdb.at and u32(Fdb.at + 16) == 0, Fdb.calls)
+    step = lambda kind, road, *more: p.message(9, 0x8006, pb((1, pb((1, pb((1, kind), *more)), (2, pb((1, road)))))))
+    far = lambda m, s=0, text=None: p.message(9, 0x8007, pb((1, pb((1, pb(*([(1, m)] if m else []), (2, text or str(m)), (3, 1))), *([(2, s)] if s else [])))))
+    state = lambda v: p.message(9, 0x8003, pb((1, v)))
+    return p, step, far, state
+
+
+def hud_sound():
+    log = the_log(); bad = [l for l in log.split("\n") if "[hudout]" in l and "ERROR" in l]
+    check("DIMManager was let go after every request, the queue is free and so is its lock", not Fdb.held and not Fdb.wrong and u32(Fdb.at + 16) == 0 and not queue_held(), (Fdb.held, Fdb.wrong, u32(Fdb.at + 16)))
+    check("a sign that is shown was never forgotten under it", not Fdb.flashes, Fdb.flashes)
+    return bad
+
+
+def story_160():
+    """the head-up display: a route as it was driven in a car, each turn shown only when it is near"""
+    p, step, far, state = hud_route()
+    shown = lambda: Fdb.shown and (Fdb.shown["sign"] and (Fdb.shown["sign"]["symbol"], Fdb.shown["sign"]["direction"], Fdb.shown["sign"]["route"]), Fdb.shown["label"], Fdb.shown["far"], Fdb.shown["road"], Fdb.shown["line"])
+    draws = lambda: len([c for c in Fdb.calls if c[1] == 0xD])
+    # the start of a route: no distance; the phone writes 0 and shows none
+    state(1); step(1, "Head north"); far(0, 0, "0"); advance(300); check("the start of a route: not at once, its distance may still come", Fdb.shown is None, Fdb.shown)
+    advance(2000); check("then as the phone shows it: straight on, the words, and no 0", shown() == ((1, 0, 0), "", "", "Head north", "Head north"), shown())
+    # a turn far away: nothing on either display, but its sign is drawn and kept
+    step(8, "High Street"); far(864, 138, "850"); advance(1500); log = the_log()
+    check("a turn that is far: nothing is shown", Fdb.shown is None and "far, so nothing is shown: 138 s and 864 m" in log, (shown(), [l for l in log.split("\n") if "[hudout]" in l][-4:]))
+    check("its sign is drawn all the same, and kept", [(v["symbol"], v["direction"]) for v in Fdb.slots.values()] == [(1, 2)] and "kept until it is near" in log, Fdb.slots)
+    far(300, 40); advance(1000); far(160, 16, "150"); advance(1000); check("nor at 16 seconds", Fdb.shown is None)
+    n = len(Fdb.calls); far(97, 10, "100"); advance(120)
+    check("10 seconds before it: shown at once, the sign too, with how far and the road", shown() == ((1, 2, 4), "", "100 m", "High Street", "100 m High Street") and draws() == 2, (shown(), draws()))
+    far(20, 13); advance(1000); far(20, 25); advance(1000); far(18, 28); advance(1000)
+    check("the car waits at a light and the phone's seconds go up: it stays", shown() and shown()[0] == (1, 2, 4) and shown()[2] == "18 m" and all(v for t, v in Fdb.seen[-3:]), (shown(), Fdb.seen[-3:]))
+    # the phone finds another way: for a moment it names "the start of a route" again
+    d = draws(); state(3); state(1); step(1, "Head west"); far(0, 0, "0"); advance(1700)
+    check("another way is looked for: the turn stays for that moment, and no arrow straight on is drawn", shown() and shown()[0] == (1, 2, 4) and shown()[3] == "High Street" and draws() == d, (shown(), draws(), d))
+    step(7, "Low Road"); far(49, 5, "50"); advance(250); check("the new turn is near: the sign before it stays until the new one is drawn", shown() and shown()[0] == (1, 2, 4), shown())
+    advance(1200); check("then the new one, without a gap", shown() == ((1, 6, 12), "", "50 m", "Low Road", "50 m Low Road") and all(v for t, v in Fdb.seen[-4:]), (shown(), Fdb.seen[-4:]))
+    # the car's word comes for another picture, 20 ms after the sign was asked for, and the true one is not seen
+    Fdb.mute = True; step(8, "Mill Lane"); far(40, 4); advance(175); d = draws(); Fdb.say(); advance(150)
+    check("the car's word for another picture: the sign is asked for too soon, and nothing changes", d == 4 and Fdb.ignored and shown()[0] == (1, 6, 12), (d, Fdb.ignored, shown()))
+    key = max(Fdb.slots); advance(Fdb.slots[key]["at"] - now + 450)
+    check("it is asked for again until it is there: within half a second of being drawn", shown() and shown()[0] == (1, 2, 4) and shown()[3] == "Mill Lane", (shown(), Fdb.ignored)); Fdb.mute = False
+    # a roundabout, and what the phone says inside it
+    step(35, "Ring Road", (2, 3), (3, 270)); far(524, 52, "550"); advance(1500); check("a roundabout far away: nothing", Fdb.shown is None, shown())
+    far(90, 9); advance(150); check("near: the ring with its way out to the left, in twelfths, and which exit", shown() == ((16, 6, 9), "Roundabout, exit 3", "90 m", "Ring Road", "90 m Ring Road"), shown())
+    d = draws(); step(46, "Ring Road"); far(15, 3, "20"); advance(1000)
+    check("in the ring the phone gives no angle: the ring stays, and nothing new is drawn", shown() and shown()[0] == (16, 6, 9) and shown()[1] == "Roundabout" and draws() == d, (shown(), draws(), d))
+    step(42, "Home"); far(200, 30); advance(1200); check("the end, far away: nothing", Fdb.shown is None, shown())
+    far(120, 45, "120"); advance(150); log = the_log()
+    check("slow traffic, 120 m before it and the phone still says 45 seconds: shown, by the distance", shown() and shown()[0][0] == 64 and shown()[4] == "120 m Home" and "near, so it is shown: 45 s and 120 m" in log, (shown(), [l for l in log.split("\n") if "[hudout]" in l][-3:]))
+    far(60, 8); advance(150); check("near: the flag", shown() and shown()[0][0] == 64 and shown()[4] == "60 m Home", shown())
+    state(2); advance(2500); check("the phone stops guiding: for a moment the turn stays", shown() and shown()[0][0] == 64, shown())
+    advance(1500); check("then it is taken away, and every sign is forgotten", Fdb.shown is None and not Fdb.slots, (shown(), Fdb.slots))
+    bad = hud_sound(); log = the_log()
+    check("every request was taken; and no road is named in the log", not bad and not [r for r in ("High Street", "Low Road", "Mill Lane", "Ring Road", "Head north") if r in log], bad)
+    check("this drive of six signs took %d requests" % len(Fdb.calls), len(Fdb.calls) < 90, len(Fdb.calls))
+
+
+def story_161():
+    """the head-up display all the time; the phone's pauses; a request left behind; a DIMManager that takes none; the live map's covered rows"""
+    Fdb.left = 4; want_map(); p, step, far, state = hud_route(0); log = the_log()
+    check("a request that an ended program left done and not let go: DIMManager is let go", "had been done and never let go" in log and not Fdb.held and u32(Fdb.at + 16) == 0, (Fdb.held, u32(Fdb.at + 16)))
+    check("with the live map the phone is told that the car's line covers its lower rows", "the phone is told that 132 are covered below" in log, [l for l in log.split("\n") if "[session]" in l][:6])
+    sign = lambda: Fdb.shown and Fdb.shown["sign"] and Fdb.shown["sign"]["direction"]
+    state(1); step(7, "Main Street"); far(350, 30); advance(400)
+    check("all the time: the words at once, far as it is", Fdb.shown and Fdb.shown["sign"] is None and Fdb.shown["line"] == "350 m Main Street", Fdb.shown)
+    advance(900); check("and the sign when the car has drawn it", sign() == 6 and "drawn after" in the_log(), Fdb.shown)
+    far(340, 29); advance(400); check("the distance goes on beside it", Fdb.shown["far"] == "340 m" and sign() == 6, Fdb.shown)
+    state(2); advance(2500); a = sign(); state(1); advance(9000); b = sign(); advance(5000)
+    check("a pause after which the phone says that it guides again: the turn stays, but not for ever", (a, b, Fdb.shown) == (6, 6, None), (a, b, Fdb.shown))
+    step(8, "Ring Road"); far(50, 5); advance(1500); check("the next turn", sign() == 2, Fdb.shown); state(2); advance(2500); a = sign(); advance(1000)
+    check("a pause without that: three seconds", a == 2 and Fdb.shown is None, (a, Fdb.shown))
+    hud_sound()
+    Fdb.takes = False; state(1); step(7, "Main Street"); far(50, 5); advance(9000); log = the_log()
+    check("DIMManager takes no requests: three are taken back, then nothing more, with a mark for the next run", log.count("did not take it: taken back") == 3 and "nothing more is sent until the setting is chosen anew" in log and os.path.exists(os.path.join(DATA, "hudout.try")) and u32(Fdb.at + 16) == 0 and not queue_held() and props["hudState"] == 1, (props["hudState"], [l for l in log.split("\n") if "[hudout]" in l][-5:]))
+    n = len(Fdb.calls); advance(5000); Fdb.takes = True; events[Fdb.names["EVHANDLER_EVNAME_DIMMANAGER.EXE"]] = False; advance(3000); check("and it is left alone", len(Fdb.calls) == n and Fdb.shown is None)
+    emit("command(int,int)", 29, 0); advance(300); emit("command(int,int)", 29, 1); advance(6000)
+    check("switched off and on: it is tried again, and the turn is shown", sign() == 6 and Fdb.shown["line"] == "50 m Main Street" and props["hudState"] == 7, (props["hudState"], Fdb.shown))
+    emit("command(int,int)", 33, 20); advance(300); check("the seconds are chosen on the page and kept", props["hudAhead"] == 20 and "hud_seconds = 20" in open(os.path.join(DATA, "settings.txt")).read(), props.get("hudAhead"))
+    far(400, 45); advance(600); a = sign(); far(900, 70); advance(600); check("and count at once: what is shown stays for twice as long and a little, and then it is far", a == 6 and Fdb.shown is None, (a, Fdb.shown))
+    emit("command(int,int)", 29, 0); advance(1500); n = len(Fdb.calls); far(30, 3); advance(2000); check("switched off: nothing more is asked", len(Fdb.calls) == n and Fdb.shown is None, Fdb.calls[n:])
+
+
+def story_162():
+    """a car without a head-up display, and one whose DIMManager is another build: nothing is touched"""
+    if CPU == "A9": Fdb.on(kind=1)
+    else: Fdb.on(build=None)
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("hud_guidance = 1\r\nhud_way = 1\r\n"); start(); place(4); advance(5000); early = props["hudState"]; advance(25000); log = the_log()
+    p = new_phone(); plug(p); check("up", session(p)); p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8006, pb((1, pb((1, pb((1, 7))), (2, pb((1, "Main Street"))))))); advance(6000)
+    if CPU == "A9": check("no head-up display: said so, on the page too", "it has no head-up display, and nothing is touched" in log and props["hudState"] == 2, props["hudState"])
+    else: check("another DIMManager: looked at three times, as its window may come late, then said so, on the page too", early == 5 and log.count("is neither of the two builds that are known") == 3 and props["hudState"] == 3 and Fdb.opens == [0x0410] * 3, (early, props["hudState"], Fdb.opens))
+    check("nothing of DIMManager was read but the words that say which build it is", set(Fdb.reads) <= {0x165244, 0x160A4C, 0x2A0030, 0x2B0000}, [hex(a) for a in set(Fdb.reads)])
+    check("its queue is not even opened", not Fdb.at and not Fdb.calls and not any(events[h] for h in Fdb.names.values()), (Fdb.at, Fdb.calls))
+
+
+def story_164():
+    """which DIMManager is taken: the two builds of pull request 56, whatever the file says; and one that only reads when it is opened as the helper's way opens it"""
+    if CPU == "A9": make_30(); Fdb.on(build=1, date=0x5D6FEC01)
+    else: Fdb.on(build=0, date=0x60F00000); Fdb.narrow = False
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("hud_guidance = 1\r\nhud_way = 1\r\nhud_seconds = 0\r\n"); start(); place(4); advance(5000); log = the_log()
+    if CPU == "A9": check("an IHU 3.0's DIMManager is taken too, as pull request 56 takes it", "the car's DIMManager is an IHU 3.0's, of 2019-09-04, by its window" in log and props["hudState"] == 6 and Fdb.opens == [0x0410], (props["hudState"], [l for l in log.split("\n") if "[hudout]" in l]))
+    else: check("its memory is not read when it is opened only to ask: opened as the helper's way opens it, and then it is", "the car's DIMManager is an IHU 3.2's, of 2021-07-15, by its window (read after opening it as the helper's way does)" in log and props["hudState"] == 6 and Fdb.opens == [0x0410, 0x1F0FFF], (props["hudState"], Fdb.opens, [l for l in log.split("\n") if "[hudout]" in l]))
+    check("what its file is, is only said: not the build that this was tried with in a car", "not the build that this was tried with in a car" in log, [l for l in log.split("\n") if "file" in l])
+    p = new_phone(); plug(p); check("up", session(p))
+    p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8006, pb((1, pb((1, pb((1, 7))), (2, pb((1, "Main Street"))))))); p.message(9, 0x8007, pb((1, pb((1, pb((1, 50), (2, "50"), (3, 1))), (2, 5))))); advance(4000)
+    check("and the turn is shown from outside", Fdb.shown and Fdb.shown["line"] == "50 m Main Street" and Fdb.shown["sign"] and Fdb.shown["sign"]["direction"] == 6 and props["hudState"] == 7, (Fdb.shown, props["hudState"]))
+    hud_sound()
+
+
+def story_163():
+    """the two ways to the head-up display: the helper's as it comes, and never both at it"""
+    Fdb.on(); hud_on(); start(); place(4); advance(1500); every.append(Hud.live)
+    p = new_phone(); plug(p); check("up", session(p))
+    p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8006, pb((1, pb((1, pb((1, 7))), (2, pb((1, "Main Street"))))))); p.message(9, 0x8007, pb((1, pb((1, pb((1, 50), (2, "50"), (3, 1))), (2, 5))))); advance(6000)
+    check("as it comes the turn is the helper's: it is loaded and told, and the car's queue is not even opened", props["hudWay"] == 0 and len(Hud.loads) == 1 and Hud.turn()["active"] == 1 and u32(Hud.at + 44) and not Fdb.at and not Fdb.calls and not Fdb.opens.count(0x0410), (props["hudWay"], Hud.loads, Fdb.at, Fdb.calls))
+    check("and no mark of the other way is made", not os.path.exists(os.path.join(DATA, "hudout.try")) and "[hudout]" not in the_log())
+    emit("command(int,int)", 32, 1); advance(9000); log = the_log()
+    check("from outside is chosen, and kept: the helper is told that nothing is to be shown", props["hudWay"] == 1 and "hud_way = 1" in open(os.path.join(DATA, "settings.txt")).read() and Hud.turn()["active"] == 0 and not u32(Hud.at + 44), (props["hudWay"], Hud.turn()["active"]))
+    check("and only then is the queue asked: the turn is shown from outside", Fdb.shown and Fdb.shown["line"] == "50 m Main Street" and not Fdb.wrong and props["hudState"] == 7, (Fdb.shown, Fdb.wrong, props["hudState"]))
+    check("DIMManager was opened by the one to load into it, by the other only to ask which file it is", set(Fdb.opens) == {0x1F0FFF, 0x0410}, [hex(o) for o in Fdb.opens])
+    n = len(Hud.loads); emit("command(int,int)", 32, 0); advance(4000)
+    check("back to the helper: what was shown from outside is taken away, and the helper is told the turn again", Fdb.shown is None and not Fdb.slots and Hud.turn()["active"] == 1 and len(Hud.loads) == n and props["hudWay"] == 0, (Fdb.shown, Fdb.slots, Hud.turn()["active"]))
+    c = len(Fdb.calls); advance(5000); check("and nothing more is asked from outside", len(Fdb.calls) == c, Fdb.calls[c:])
+    hud_sound()
 
 
 try:
