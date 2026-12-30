@@ -197,6 +197,10 @@ public:
     case 25: g_set.map_card = v != 0; break;           /* the next turn on the live map: our card, or the one the phone draws into its map itself; at the next connection */
     case 28: g_set.car_position = v != 0; break;       /* where the car is, from the phone's own GPS or from the car's; at the next connection */
     case 29: g_set.hud_guidance = v != 0; hud_dare(); hud_start(); break;      /* the head-up display; chosen anew, a try that ended badly is forgotten */
+    case 35: g_set.hud_clock = v != 0; break;
+    case 34: g_set.hud_arrival = v != 0; break;
+    case 33: if (v < 0 || v > 3) return; g_set.hud_song = v; hud_start(); break;      /* the song on the head-up display */
+    case 32: if (v < 0 || v > 2) return; g_set.hud_picture = v; break;      /* whose arrow is on the head-up display, from the next one on */
     case 30: if (v < 60 || v > 170) return; g_set.live_dpi = 140 * v / 100; break;      /* the live map's zoom in percent, 84 to 238 dpi: Google Maps goes by the size in dp; at the next connection */
     case 31: session_map_pinch(v > 0); return;         /* the test with live_map_touch */
     case 24: g_set.turn_pictures = v != 0; break;      /* roundabouts with the navigation app's own picture; at the next connection */
@@ -437,7 +441,7 @@ private:
     dim_cover_file(cover, sizeof cover);
     if (!same(cover, cover_said)) { set("cover", cover); memcpy(cover_said, cover, sizeof cover); }
     if (u.sign != said.sign) set("sign", u.sign);
-    if (u.guiding != said.guiding) set("guiding", u.guiding);
+    if (!u.guiding != !said.guiding) set("guiding", u.guiding != 0);
     if (u.playing != said.playing) set("playing", u.playing);
     if (u.identity != said.identity) set("identity", u.identity);
     if (told_size != resolution() || told_taken != settings_taken) showSettings();
@@ -464,7 +468,7 @@ private:
   void showSettings()
   {
     told_size = resolution(); told_taken = settings_taken;
-    set("resolution", resolution()); set("fps", g_set.fps); set("size", g_set.size); set("dpi", g_set.dpi); set("dpiNormal", session_dpi_normal()); set("oldUnit", ihu30()); set("mapHeld", plane_held() || (old_unit() && clusterout_held())); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display); set("map", g_set.map); set("fullScreen", g_set.full); set("transparency", g_set.card_transparency); set("picturesAhead", g_set.unacked); set("mapArea", g_set.live_area); set("voiceSource", g_set.guidance_source); set("voiceVolume", g_set.voice_volume); set("turnPictures", g_set.turn_pictures); set("carPosition", g_set.car_position); set("hudGuidance", g_set.hud_guidance); set("turnCard", g_set.map_card); set("oldUnit30", old_unit()); set("fixedPicture", video_plane()); set("mapWidth", g_set.live_w); set("mapHeight", g_set.live_h);
+    set("resolution", resolution()); set("fps", g_set.fps); set("size", g_set.size); set("dpi", g_set.dpi); set("dpiNormal", session_dpi_normal()); set("oldUnit", ihu30()); set("mapHeld", plane_held() || (old_unit() && clusterout_held())); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display); set("map", g_set.map); set("fullScreen", g_set.full); set("transparency", g_set.card_transparency); set("picturesAhead", g_set.unacked); set("mapArea", g_set.live_area); set("voiceSource", g_set.guidance_source); set("voiceVolume", g_set.voice_volume); set("turnPictures", g_set.turn_pictures); set("carPosition", g_set.car_position); set("fixedPicture", video_plane()); set("hudArrival", g_set.hud_arrival); set("hudClock", g_set.hud_clock); set("hudSong", g_set.hud_song); set("hudPicture", g_set.hud_picture); set("hudGuidance", g_set.hud_guidance); set("turnCard", g_set.map_card); set("oldUnit30", old_unit()); set("mapWidth", g_set.live_w); set("mapHeight", g_set.live_h);
     set("version", APP_VERSION);
     set("mapSong", g_set.map_song); set("songAlone", g_set.song_alone); set("mapZoom", (g_set.live_dpi * 100 + 70) / 140); set("mapTouch", g_set.live_touch);
   }

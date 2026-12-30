@@ -10,7 +10,7 @@
 #endif
 typedef struct { u32 at[16]; } object;                 /* room for any of the classes below */
 typedef struct { u8 shade[2][WORDS_H][WORDS_W]; char of[2][170], text[170]; int size, stands, wide; volatile int state, last; } slot;     /* asked for by the one thread (state SOON), answered by the other */
-static slot slots[4];                                  /* two pictures each: the last one can be shown while the next is drawn */
+static slot slots[WORDS_LINES];                                  /* two pictures each: the last one can be shown while the next is drawn */
 static volatile int cannot;                            /* this unit's Qt lacks something */
 enum { LARGER = 3 };                                  /* so that all are above 64 points, from where on Qt fills outlines */
 static struct {
@@ -92,7 +92,7 @@ static int paint(slot *s)
 
 void words_beat(void)
 {
-  for (int i = 0; i < 4; i++) {
+  for (int i = 0; i < WORDS_LINES; i++) {
     slot *s = &slots[i];
     if (s->state != WORDS_SOON) continue;
     __sync_synchronize();

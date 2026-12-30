@@ -9,7 +9,8 @@ enum { STRIP_X = 100, STRIP_Y = 50, STRIP_W = 440, STRIP_H = 84,
        SONG_Y = 274, SONG_H = 134, SONG_ART = 100, ALONE_Y = 160 };      /* where the map ends if a song is below it; the cover's side. The car's own frame covers the rows from 411 on (on a photograph) */
 
 /* picture: CAR_SIGN x CAR_SIGN bytes to show in place of our own sign, or 0. It must stay as it is. angle: a roundabout's exit angle, 1..360 (0: not said), used only for a roundabout sign. lanes: as in AA_EV_LANES. clear: how transparent its ground is, in percent. 1: it is there now; 0: nothing to say, so it is not */
-int  strip_set(int sign, const u8 *picture, int angle, const char *distance, const char *road, const char *lanes, int clear);
+/* end: of the route, "13 min|5.7 km|20:05", at the right: on two lines, the time of day large, and the street gives way to it; beside lanes or a long distance small, or less of it; each part may be empty */
+int  strip_set(int sign, const u8 *picture, int angle, const char *distance, const char *road, const char *lanes, const char *end, int clear);
 int  strip_song(const char *title, const char *artist, const u32 *art, u32 number);     /* art: SONG_ART x SONG_ART points, or 0; another number for another picture. 1: it is there now */
 void strip_alone(int on);                                /* 1: no map and no turn, the song alone in the middle of what the gauges leave free */
 void strip_light(int on);                                /* 1: the song on light, as the map is by day; the card with the turn stays dark. Before strip_song */

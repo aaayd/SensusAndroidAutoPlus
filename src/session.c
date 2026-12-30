@@ -37,14 +37,29 @@ void ui_link(int connected, const char *head, const char *detail)
   if (news) LOG("[ui] %s%s%s", head, detail[0] ? ": " : "", detail);
 }
 
+static u32 place_at;                                   /* when ui.place was so */
 void session_ui(ui_state *u)
 {
   lock_in(&ui_lk);
   ui.stock_app = car_stock_app;
   memcpy(u, &ui, sizeof ui);
+  if (ui.playing) { u32 on = GetTickCount() - place_at; u->place += on < 5000 ? (int)on : 5000; }      /* the phone says it once a second; if it stops doing so, the song stands */
   lock_out(&ui_lk);
 }
+/* The phone says whole seconds only. Where the song is between them is kept, as long as it fits to what it says */
+static void song_place(int seconds)
+{
+  u32 now = GetTickCount();
+  int low = seconds * 1000, at = ui.place + (ui.playing ? (int)(now - place_at) : 0);
+  if (at < low - 1500 || at > low + 2500) at = low + 300;      /* another place, or another song */
+  ui.place = at < low ? low : at > low + 999 ? low + 999 : at; place_at = now;
+}
 
+void ui_minutes(char *to, int cap, int seconds)
+{
+  int m = (seconds + 59) / 60;
+  if (m >= 60) fmt(to, cap, "%d h %d min", m / 60, m % 60); else fmt(to, cap, "%d min", m);
+}
 void ui_far(char *to, int cap, const ui_state *u)
 {
   char e[16] = "";
@@ -82,7 +97,7 @@ out:
   if (stage == AA_VERSION) dim_cover(0, 0);            /* the last song belongs to the last session */
   lock_in(&ui_lk);
   ui.stage = stage;
-  if (stage != AA_RUNNING) ui.projecting = ui.guiding = ui.playing = ui.exit = ui.exit_angle = ui.lanes[0] = 0;
+  if (stage != AA_RUNNING) ui.again = ui.projecting = ui.guiding = ui.playing = ui.exit = ui.exit_angle = ui.lanes[0] = 0;
   if (stage == AA_VERSION) ui.title[0] = ui.artist[0] = ui.album[0] = 0;
   lock_out(&ui_lk);
 }
@@ -146,18 +161,22 @@ static void on_event(void *c, int e, int a, int b, const char *t)
   case AA_EV_AUDIO_FOCUS: sound_focus(a); break;
   case AA_EV_MIC: mic_open(a); break;
   case AA_EV_EXIT: lock_in(&ui_lk); ui.exit = b >= 1 && b <= 360 ? a : 0; ui.exit_angle = b >= 1 && b <= 360 ? b : 0; other_exit = 1;      /* a number without an angle is not shown, nor an arrow drawn from it: Waze's is not the exit */ lock_out(&ui_lk); break;
+  case AA_EV_AGAIN: lock_in(&ui_lk); ui.again = 1; lock_out(&ui_lk); break;
   case AA_EV_TURN:                                     /* how far it was to the last turn is not left standing beside a new one. Some phones say how far first, and then which turn */
     lock_in(&ui_lk);
-    if ((a != ui.sign || other_exit || !str_eq(ui.turn, t)) && GetTickCount() - far_at > 100) ui.distance[0] = 0;
+    if ((a != ui.sign || other_exit || !str_eq(ui.turn, t)) && GetTickCount() - far_at > 100) ui.distance[0] = 0, ui.metres = -1, ui.seconds = 0;
     other_exit = 0;
-    put(ui.turn, sizeof ui.turn, t); ui.sign = a; ui.guiding = b;
+    put(ui.turn, sizeof ui.turn, t); ui.sign = a; ui.guiding = b; ui.again = 0;
+    if (!b) ui.arrival[0] = ui.left[0] = 0, ui.to_end = 0;
     if (!b) ui.distance[0] = ui.lanes[0] = 0, ui.exit = ui.exit_angle = 0;
     lock_out(&ui_lk);
     break;
-  case AA_EV_DISTANCE: lock_in(&ui_lk); put(ui.distance, sizeof ui.distance, t); far_at = GetTickCount(); lock_out(&ui_lk); break;
-  case AA_EV_SONG: lock_in(&ui_lk); if (a == 2) put(ui.album, sizeof ui.album, t); else if (a) put(ui.artist, sizeof ui.artist, t); else put(ui.title, sizeof ui.title, t); lock_out(&ui_lk); break;
+  case AA_EV_DISTANCE: lock_in(&ui_lk); put(ui.distance, sizeof ui.distance, t); ui.metres = a; ui.seconds = b; far_at = GetTickCount(); lock_out(&ui_lk); break;
+  case AA_EV_ARRIVAL: lock_in(&ui_lk); put(ui.arrival, sizeof ui.arrival, t); ui.to_end = a; lock_out(&ui_lk); break;
+  case AA_EV_LEFT: lock_in(&ui_lk); put(ui.left, sizeof ui.left, t); lock_out(&ui_lk); break;
+  case AA_EV_SONG: lock_in(&ui_lk); if (a == 2) put(ui.album, sizeof ui.album, t); else if (a) put(ui.artist, sizeof ui.artist, t); else put(ui.title, sizeof ui.title, t), ui.length = b; lock_out(&ui_lk); break;
   case AA_EV_LANES: lock_in(&ui_lk); put(ui.lanes, sizeof ui.lanes, t); lock_out(&ui_lk); break;
-  case AA_EV_PLAYING: lock_in(&ui_lk); ui.playing = a; lock_out(&ui_lk); break;
+  case AA_EV_PLAYING: lock_in(&ui_lk); song_place(b); ui.playing = a; lock_out(&ui_lk); break;
   }
 }
 
@@ -300,6 +319,7 @@ void session_open(int wireless)
   ours_map = wide && old_unit();                       /* a 3.2 has the same map, and shows it with map.c and plane.c */
   c.map_ahead = ours_map ? 2 : wide ? 3 : 1;           /* the faster units take one more, and pass over what is late */
   if (wide) {                                          /* seen in a car with a 3.0 */
+    enum { NEXT_HIGH = 132 };                          /* with the turn in the driver display's own place for it (hud.c) the car's "Next:" lies over the map from row 353 or so on, on a photograph of a 3.2 */
     c.map_beside = 1;
     c.map_dpi = g_set.live_dpi;
     static const int covered[3][3] = { { 80, 44, 72 }, { 40, 22, 36 }, { 0, 0, 0 } };      /* the car's own theme: the gauges lie over both sides, and the car's frame over some rows above
@@ -332,6 +352,11 @@ void session_open(int wireless)
         card = of_picture(card, ph, dh); tight = of_picture(tight, ph, dh); under = of_picture(under, ph, dh); high = ph;
         LOG("[session] the live map is asked for in %dx%d, the middle of a picture of %dx%d, and shown as %dx%d on the plane of 640x480 (%s); covered: %d at each side, %d above, %d below", pw, ph, coded_w, coded_h, dw, dh, g_set.live_fill ? "all of it, whatever its shape" : "in its own shape", c.map_edge_x, c.map_edge_top, c.map_edge_y);
       }
+    }
+    if (g_set.hud_guidance && !old_unit() && g_set.live_area != 3 && c.map_edge_y < NEXT_HIGH) {      /* also over a number from the file: the phone would put the car behind it */
+      c.map_edge_y = NEXT_HIGH;
+      if (c.map_edge_top + c.map_edge_y > 400) c.map_edge_top = 44;
+      LOG("[session] the car writes the next turn over the lower rows of the live map: the phone is told that %d are covered below", NEXT_HIGH);
     }
     if (g_set.map_song) {
       int top = t_ours && c.map_edge_top < tight ? tight : c.map_edge_top, below = c.map_edge_y < under ? under : c.map_edge_y;
@@ -406,7 +431,10 @@ void session_map_again(void) { lock_in(&lk); if (!map_over) aa_map_again(core); 
 void session_map_over(void) { lock_in(&lk); map_over = 1; aa_map(core, 0); lock_out(&lk); }
 void session_audio_focus(int state, int by_itself) { if (state == AA_FOCUS_GAIN) dim_again(); if (!core) return; lock_in(&lk); aa_audio_focus(core, state, by_itself); lock_out(&lk); }
 void session_mic(const short *pcm, int samples) { if (!core) return; lock_in(&lk); aa_mic(core, pcm, samples); lock_out(&lk); }
-void session_driving(int r) { lock_in(&lk); restricted = r; if (core) aa_driving(core, r ? AA_DRIVE_RESTRICTED : AA_DRIVE_FREE); lock_out(&lk); }
+int session_restricted(void) { return __atomic_load_n(&restricted, __ATOMIC_RELAXED); }
+static int car_spoke;                                  /* 0: the car has not said yet whether it drives */
+int session_stands(void) { return __atomic_load_n(&car_spoke, __ATOMIC_RELAXED) && !session_restricted(); }
+void session_driving(int r) { lock_in(&lk); restricted = r; car_spoke = 1; if (core) aa_driving(core, r ? AA_DRIVE_RESTRICTED : AA_DRIVE_FREE); lock_out(&lk); }
 void session_night(int n) { lock_in(&lk); at_night = n; if (core) aa_night(core, n); lock_out(&lk); }      /* the live map keeps the theme that its phone was told at the connection, see map_theme there */
 void session_location(int lat, int lon) { lock_in(&lk); placed = 1; place_lat = lat; place_lon = lon; if (core) aa_location(core, lat, lon); lock_out(&lk); }
 void session_key(int code) { if (!core) return; lock_in(&lk); aa_key(core, code, 1); aa_key(core, code, 0); lock_out(&lk); }

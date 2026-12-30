@@ -64,6 +64,7 @@ struct aa {
   u32 video_at, sent_at, theme_at;                     /* when the picture started, when the last layout went, when one with another theme did */
   u32 layout_at;
   char lanes[64];                                      /* as last told */
+  int paused;                                          /* the phone has said that it does not guide */
   int exit;                                            /* the same: of the roundabout ahead, 0: none */
   int exit_angle;                                      /* and the angle that came with it */
   u32 pictures;                                        /* of turns, so far: the first are told to the log */
@@ -776,7 +777,11 @@ static void on_navigation(aa *s, int id, const u8 *p, u32 n)
 {
   char t[160] = "", d[60] = "";
   pbr r, q, x;
-  if (id == 0x8003) { int state = (int)pb_get(p, n, 1, 0); if (state != 1 && state != 3) { s->lanes[0] = 0; s->exit = s->exit_angle = 0; event(s, AA_EV_TURN, 0, 0, ""); } }     /* 1 it guides, 3 it looks for another way */
+  if (id == 0x8003) {
+    int state = (int)pb_get(p, n, 1, 0);               /* 1 it guides, 3 it looks for another way. Seen in a car: another state for a moment, many times in one drive */
+    if (state != 1 && state != 3) { s->lanes[0] = 0; s->exit = s->exit_angle = 0; s->paused = 1; event(s, AA_EV_TURN, 0, 0, ""); }
+    else if (s->paused) { s->paused = 0; event(s, AA_EV_AGAIN, 0, 0, 0); }
+  }
   else if (id == 0x8004) {
     int side = 0, what = 0, number = 0, angle = 0;
     pb_read(&r, p, n);
@@ -791,7 +796,7 @@ static void on_navigation(aa *s, int id, const u8 *p, u32 n)
       if (unit == 3 || unit == 5 || ((unit == 2 || unit == 4) && shown < 10000 && shown % 1000 >= 100)) fmt(d, sizeof d, "%d.%d %s", shown / 1000, shown % 1000 / 100, unit_name(unit));
       else fmt(d, sizeof d, "%d %s", shown / 1000, unit_name(unit));
     } else meters(d, sizeof d, m);
-    event(s, AA_EV_DISTANCE, 0, 0, d);
+    event(s, AA_EV_DISTANCE, m < 0 ? 0 : m, 0, d);
   } else if (id == 0x8006) {                           /* the steps ahead: the first is the next */
     if (!inner(p, n, 1, &r)) return;
     int there = inner(r.data, r.len, 1, &q), what = there ? (int)pb_get(q.data, q.len, 1, 0) : 0;
@@ -799,14 +804,28 @@ static void on_navigation(aa *s, int id, const u8 *p, u32 n)
     turn_picture(s, id, r.data, r.len, there ? q.data : 0, there ? q.len : 0);
     if (inner(r.data, r.len, 2, &q) && inner(q.data, q.len, 1, &x)) copy_text(t, sizeof t, &x);
     if (!t[0] && inner(r.data, r.len, 4, &q) && inner(q.data, q.len, 1, &x)) copy_text(t, sizeof t, &x);
-    event(s, AA_EV_TURN, new_sign(s, what), 1, t);
+    event(s, AA_EV_TURN, new_sign(s, what), what == 41 ? 2 : what == 42 ? 3 : 1, t);
     lanes(s, r.data, r.len);
   } else if (id == 0x8007) {
     if (!inner(p, n, 1, &r) || !inner(r.data, r.len, 1, &q)) return;
     int unit = (int)pb_get(q.data, q.len, 3, 0);
     if (inner(q.data, q.len, 2, &x)) { copy_text(t, 40, &x); fmt(d, sizeof d, "%s%s%s", t, unit_name(unit)[0] ? " " : "", unit_name(unit)); }
     else meters(d, sizeof d, (int)pb_get(q.data, q.len, 1, 0));
-    event(s, AA_EV_DISTANCE, 0, 0, d);
+    int m = (int)pb_get(q.data, q.len, 1, 0);          /* 0 is left out by the phone */
+    int far = (int)pb_get(r.data, r.len, 2, 0);
+    event(s, AA_EV_DISTANCE, m < 0 ? 0 : m, far > 0 ? far : 0, d);
+    if (inner(p, n, 2, &r)) {                          /* the ends ahead: the first, as with the steps */
+      t[0] = 0;
+      if (inner(r.data, r.len, 2, &x)) copy_text(t, 24, &x);
+      far = (int)pb_get(r.data, r.len, 3, 0);
+      if (t[0] || far > 0) event(s, AA_EV_ARRIVAL, far > 0 ? far : 0, 0, t);
+      if (inner(r.data, r.len, 1, &q)) {
+        unit = (int)pb_get(q.data, q.len, 3, 0); m = (int)pb_get(q.data, q.len, 1, 0); t[0] = 0;
+        if (inner(q.data, q.len, 2, &x)) copy_text(t, 40, &x);
+        if (t[0]) fmt(d, sizeof d, "%s%s%s", t, unit_name(unit)[0] ? " " : "", unit_name(unit)); else meters(d, sizeof d, m);
+        if (t[0] || m > 0) event(s, AA_EV_LEFT, m < 0 ? 0 : m, 0, d);
+      }
+    }
   }
 }
 
@@ -814,9 +833,9 @@ static void on_playback(aa *s, int id, const u8 *p, u32 n)
 {
   char t[160];
   pbr r;
-  if (id == 0x8001) event(s, AA_EV_PLAYING, pb_get(p, n, 1, 0) == 2, 0, 0);
+  if (id == 0x8001) event(s, AA_EV_PLAYING, pb_get(p, n, 1, 0) == 2, (int)(pb_get(p, n, 3, 0) & 0xFFFFF), 0);
   if (id == 0x8003) {
-    for (int i = 0; i < 3; i++) { t[0] = 0; if (inner(p, n, 1 + i, &r)) copy_text(t, sizeof t, &r); event(s, AA_EV_SONG, i, 0, t); }
+    for (int i = 0; i < 3; i++) { t[0] = 0; if (inner(p, n, 1 + i, &r)) copy_text(t, sizeof t, &r); event(s, AA_EV_SONG, i, i ? 0 : (int)(pb_get(p, n, 6, 0) & 0xFFFFF), t); }
     if (inner(p, n, 4, &r)) s->host.cover(s->host.ctx, r.data, r.len); else s->host.cover(s->host.ctx, 0, 0);
   }
 }

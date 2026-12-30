@@ -194,9 +194,9 @@ int main(int argc, char **argv)
   if (knob("dare", 0)) clusterout_dare();
   printf("held %d\n", clusterout_held());
   if (*road() || *knob_text("lanes") || knob("sign", 0)) {
-    printf("strip %d\n", strip_set(knob("sign", 0), test_picture(), knob("angle", 0), knob_text("distance"), road(), knob_text("lanes"), knob("clear", 20)));
+    printf("strip %d\n", strip_set(knob("sign", 0), test_picture(), knob("angle", 0), knob_text("distance"), road(), knob_text("lanes"), knob_text("end"), knob("clear", 20)));
     for (int i = 0; i < 4; i++) words_beat();          /* the page's thread: here no Qt is, so it says that it cannot, and the line is question marks */
-    strip_set(knob("sign", 0), test_picture(), knob("angle", 0), knob_text("distance"), road(), knob_text("lanes"), knob("clear", 20));
+    strip_set(knob("sign", 0), test_picture(), knob("angle", 0), knob_text("distance"), road(), knob_text("lanes"), knob_text("end"), knob("clear", 20));
   }
   if (*knob_text("title") || *knob_text("artist")) {
     static u32 art[SONG_ART * SONG_ART];

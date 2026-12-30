@@ -11,3 +11,7 @@ int round_bearing(int cw, int angle);
  * the ring, the way in from the bottom, and the exit road with an arrowhead at `bearing` (as round_bearing gives it).
  * -1: where the exit lies is not known, so the ring and the way in alone: no arrow rather than a wrong one. */
 void round_icon(unsigned char *to, int side, int cw, int bearing);
+/* the same for a turn: up from the bottom, and from the middle on at `bearing` */
+void turn_icon(unsigned char *to, int side, int bearing);
+/* a junction: into `road` the way in and its arms, bit i one that leaves at i * 45 degrees clockwise from straight ahead, and into `to` the way through it, out at arm `out` */
+void junction_icon(unsigned char *to, unsigned char *road, int side, int arms, int out);

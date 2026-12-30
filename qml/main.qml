@@ -97,13 +97,17 @@ Item {
     property int mapSong: 0                        // 1: the song is below that live map
     property int songAlone: 0                      // 1: and no map, the song alone
     property int songRoom: 0                       // 1: the phone that is connected keeps its map above the song's place
-    property int side: 0                           // the settings' two pages. 0: the center screen, 1: the driver display
+    property int side: 0                           // the settings' pages. 0: the center screen, 1: the driver display, 2: the head-up display
     property int transparency: 20                  // of the card with the next turn on that live map, in percent
     property int mapWidth: 0                        // the live map's picture in a size of its own, for a driver display theme that shows more; 0: 640x480
     property int mapHeight: 0
     property int turnCard: 1                        // the next turn on the live map: 0 our card, 1 the one the phone draws itself
     property int mapZoom: 100                       // of the live map, in percent: more is nearer
     property int mapTouch: 0                        // 1: a test, the zoom is two buttons that send a pinch to the phone at once
+    property int hudArrival: 1                      // 1: when the end of the route is reached, on it now and then
+    property int hudClock: 0                        // 1: the time of day too, and how long one has driven
+    property int hudSong: 0                         // 1: the song on it too, 2: without a route its words, 3: these in the place of the arrow
+    property int hudPicture: 0                      // its arrow: 0 the car's, 1 ours, 2 all of ours one after the other
     property int hudGuidance: 0                     // 1: the next turn on the windscreen's head-up display, in a car that has one
     property int carPosition: 0                     // 1: the phone is offered the position from the car's own GPS; not on an IHU 3.0
     property int turnPictures: 1                    // 1: a roundabout is shown with the navigation app's own picture
@@ -336,9 +340,9 @@ Item {
             Rectangle {                            // which display the settings below are for
                 width: parent.width; height: 68; radius: 34; color: plane.card
                 Repeater {
-                    model: ["Center screen", "Driver display"]
+                    model: ["Center screen", "Driver display", "Head-up display"]
                     Rectangle {
-                        x: 4 + index * (parent.width - 8) / 2; y: 4; width: (parent.width - 8) / 2; height: 60; radius: 30; color: plane.side === index ? plane.chosen : "transparent"
+                        x: 4 + index * (parent.width - 8) / 3; y: 4; width: (parent.width - 8) / 3; height: 60; radius: 30; color: plane.side === index ? plane.chosen : "transparent"
                         Text { anchors.centerIn: parent; text: modelData; color: plane.side === index ? plane.overChosen : plane.soft; font.pixelSize: 27 }
                         MouseArea { anchors.fill: parent; onClicked: plane.side = index }
                     }
@@ -387,7 +391,22 @@ Item {
                     objectName: "turnCard"; visible: rows.mapped; width: parent.width; height: 80
                     Choice { width: parent.width; height: 80; name: "Turn by turn"; values: [0, 1]; texts: ["Ours", "App's"]; now: plane.turnCard; onPicked: plane.command(25, value) }
                 }
-                Flip { objectName: "hudGuidance"; width: parent.width; height: 84; name: "Head-up display"; hint: "The next turn, in a car that has one"; now: plane.hudGuidance; onPicked: plane.command(29, value) }
+            }
+            Column {
+                objectName: "headUpRows"; visible: plane.side === 2
+                width: parent.width; spacing: 12
+                Flip { objectName: "hudGuidance"; width: parent.width; height: 84; name: "Next turn"; hint: "In a car that has a head-up display"; now: plane.hudGuidance; onPicked: plane.command(29, value) }
+                Flip { objectName: "hudArrival"; visible: plane.hudGuidance === 1 && plane.oldUnit === 0; width: parent.width; height: 84; name: "Arrival time"; hint: "Now and then, far from a turn"; now: plane.hudArrival; onPicked: plane.command(34, value) }
+                Card {
+                    objectName: "hudSong"; visible: plane.hudGuidance === 1 && plane.oldUnit === 0; width: parent.width; height: 84
+                    Choice { width: parent.width; height: 84; name: "Song"; hint: plane.hudSong >= 2 ? "Asks lrclib.net" : ""; values: [0, 1, 2, 3]; texts: ["Off", "Title", "Lyrics", "At arrow"]; now: plane.hudSong; onPicked: plane.command(33, value) }
+                }
+                Text { objectName: "atArrow"; visible: plane.hudSong === 3 && plane.hudGuidance === 1 && plane.oldUnit === 0; x: 24; width: parent.width - 48; text: "At arrow: a test, only for a parked car"; color: plane.soft; font.pixelSize: 21 }
+                Flip { objectName: "hudClock"; visible: plane.hudGuidance === 1 && plane.oldUnit === 0; width: parent.width; height: 84; name: "Time and breaks"; hint: "After 2 hours also how long you have driven"; now: plane.hudClock; onPicked: plane.command(35, value) }
+                Card {
+                    objectName: "hudPicture"; visible: plane.hudGuidance === 1 && plane.oldUnit === 0; width: parent.width; height: 80
+                    Choice { width: parent.width; height: 80; name: "Arrow"; values: [0, 1, 2]; texts: ["Car's", "Ours", "Test"]; now: plane.hudPicture; onPicked: plane.command(32, value) }
+                }
             }
         }
 

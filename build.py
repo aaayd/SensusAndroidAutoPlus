@@ -106,7 +106,7 @@ def package(old=False):
     pkg = os.path.join(OUT, "pkg-3.0" if old else "pkg")
     shutil.rmtree(pkg, ignore_errors=True)
     shutil.copytree(os.path.join(HERE, "qml"), os.path.join(pkg, "qml"))
-    for f in glob.glob(os.path.join(HERE, "assets", "*.png")) + [exe, os.path.join(OUT, "ihu", HUD)] + [service] * old + [os.path.join(HERE, "LICENSE"), os.path.join(HERE, "THIRD-PARTY.md"), os.path.join(HERE, "assets", "letters-ja.bin")]:
+    for f in glob.glob(os.path.join(HERE, "assets", "*.png")) + [exe, os.path.join(OUT, "ihu", HUD)] + [service] * old + [os.path.join(HERE, "LICENSE"), os.path.join(HERE, "THIRD-PARTY.md"), os.path.join(HERE, "assets", "letters-ja.bin"), os.path.join(HERE, "assets", "lyrics-roots.pem")]:
         shutil.copy(f, pkg)
     for f in ("default-cert.pem", "default-key.pem"):    # the built-in head unit identity (aasdk's public pair), so the app works with nothing from the user
         shutil.copy(os.path.join(HERE, "assets", f), pkg)
