@@ -93,7 +93,8 @@ extern volatile u32 settings_taken;                    /* how often settings cam
 int settings_text(const char *text, u32 n);            /* takes over what is in it; how many lines were understood */
 
 /* ---- usb.c ---- */
-void usb_start(void);
+void usb_start(void);                                  /* looks for the phone, and does no more until usb_go(): the page and all that a session needs are there */
+void usb_go(void);
 void usb_end(void);                                    /* the app leaves */
 void usb_retry(void);                                  /* the user wants another try */
 void usb_wake(void);                                   /* there is something to send */
@@ -228,6 +229,7 @@ void mic_open(int on);
 
 /* ---- car.c ---- */
 void car_start(void);
+int  car_known(void);                                  /* 1: day or night and the kind of the driver display have been asked for: a session can begin */
 void car_processes(int all);                           /* writes to the log what runs, and looks for the car's own Android Auto */
 extern volatile int car_stock_app;
 int car_module(u32 process, const char *name, u32 *base, u32 *size);      /* 1: that program has it, 0: it has not, -1: not known */

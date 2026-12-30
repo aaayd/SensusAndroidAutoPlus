@@ -175,7 +175,9 @@ static int dark(int mode)
 }
 
 /* ---- the driver display: only read, the car's menu sets it ---- */
-static volatile int small_display, display_view = -1;
+static volatile int small_display, display_view = -1, first_known;
+static int doubt;                                      /* it said that it is the 8-inch one, but only once */
+int car_known(void) { return __atomic_load_n(&first_known, __ATOMIC_ACQUIRE); }
 int car_small_display(void) { return small_display; }
 int car_display_view(void) { return display_view; }
 
@@ -205,6 +207,7 @@ static void look_at_display(void)
   if (make && kind_of && drop) {
     make(setting); int k = kind_of(setting) & 0xFF; drop(setting);
     int small = k == 1 && kind == 1;
+    doubt = k == 1 && !small;
     if (k != kind) { kind = k; LOG("[car] the driver display is of kind %d", k); }
     if (small != small_display) {
       small_display = small;
@@ -270,6 +273,8 @@ static DWORD car_thread(void *unused)
     if (n != night) { night = n; LOG("[car] Android Auto is told: %s%s", n ? "night" : "day", mode ? " (as set by hand)" : ""); session_night(n); }
     if (display && g_set.car_position && !placing) { placing = 1; place_start(); }      /* only on a 3.2, and only once "Position: Car" is chosen: before that the car is not asked */
     if (display) look_at_display();
+    const int soon = doubt && !i;                      /* the first phone is told about its map: the second look comes sooner then */
+    if (!soon) __atomic_store_n(&first_known, 1, __ATOMIC_RELEASE);
     if (i % 3 == 2) processors();
     if (i % 15 == 14) {
       DWORD m[8] = { 32 }, room[2] = { 0, 0 };
@@ -278,7 +283,7 @@ static DWORD car_thread(void *unused)
       LOGD("[car] memory in use %u%%, free %u of %u kB, address space free %u kB; disk free %u MB", m[1], m[3] >> 10, m[2] >> 10, m[7] >> 10, room[0] >> 20 | room[1] << 12);
       car_processes(0);
     }
-    Sleep(2000);
+    Sleep(soon ? 500 : 2000);
   }
   return 0;
 }

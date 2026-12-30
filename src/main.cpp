@@ -39,6 +39,9 @@ extern "C" int ihu_main(void)
   video_check();
   plane_check();
   log_run();
+  session_start();                                         /* before the window: it asks the session what to show */
+  const int early = !ihu30();                              /* the phone is looked for while Qt and the page come up; a 3.0 stays as it was tried */
+  if (early) usb_start();
 
   wsprintfW(qdir, L"%sqml", dir);
   wsprintfW(path, L"%s\\main.qml", qdir);
@@ -58,7 +61,6 @@ extern "C" int ihu_main(void)
     view->quickWindow()->setClearBeforeRendering(true);
   }
 
-  session_start();                                         /* before the window: it asks the session what to show */
   AutoShell *shell = shell_start(view);
   permit_start();
   view->setSource(QUrl::fromLocalFile(qs(path)));
@@ -78,7 +80,8 @@ extern "C" int ihu_main(void)
   hud_start();
   mic_start();
   wheel_start();
-  usb_start();
+  usb_go();                                                /* now the phone may come */
+  if (!early) usb_start();
   LOG("[view] entering the event loop");
   int rc = QGuiApplication::exec();
   LOG("[view] exit %d", rc);
