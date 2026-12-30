@@ -877,7 +877,7 @@ class Fdb:                                               # DIMManager's end of i
         for k, (number, s) in enumerate(sorted(Fdb.slots.items())):
             t[4 + 42 * k] = number; t[5 + 42 * k] = 1
             if s["at"] > now: continue
-            for kind in (1, 7, 10, 13) + ((6, 12) if s["lanes"] else ()):
+            for kind in (1, 7, 10, 13) + ((6, s["image"]) if s["lanes"] else ()):
                 at = 0x400000 + (number & 0x3FF) * 0x40000 + kind * 0x4000
                 if at not in Fdb.files: Fdb.files[at] = bytearray((Fdb.png(kind, number, 194, 83, 3788) if kind in (10, 13) else Fdb.png(kind, number, 96, 110, 0x900))); s.setdefault("files", {})[kind] = at
                 t[1 + 42 * k + kind + 24] = at
@@ -914,7 +914,7 @@ class Fdb:                                               # DIMManager's end of i
         Fdb.calls.append((int(now), w[0] & 0xFFFF))
         if w[0] == 0x000E000D:
             assert len(w) == 363 and all(w[i] for i in (1, 84, 150, 213, 259)) and w[69] == 0xFFFFFFFF and w[86] == 6
-            Fdb.slots.setdefault(w[68], dict(at=now + Fdb.draws, symbol=w[70], route=w[72], left=w[74], direction=w[76], lanes=w[292], open=w[297:297 + w[292]], take=w[313:313 + w[292]], best=w[329:329 + w[292]], back=w[345])); assert w[67] == 1
+            Fdb.slots.setdefault(w[68], dict(at=now + Fdb.draws, symbol=w[70], route=w[72], left=w[74], direction=w[76], lanes=w[292], open=w[297:297 + w[292]], take=w[313:313 + w[292]], best=w[329:329 + w[292]], back=w[345], image=w[87], place=w[260:262], words=(w[73], w[78]))); assert w[67] == 1
         elif w[0] == 0x000E000F:
             assert len(w) == 2
             for k in [k for k in Fdb.slots if k <= w[1]]: del Fdb.slots[k]
@@ -927,7 +927,7 @@ class Fdb:                                               # DIMManager's end of i
             assert w[4] == 10 and w[6:16] == tuple(range(1, 11))
             keyed = w[o + 1] != 0xFFFFFFFF
             if keyed and (w[o] not in Fdb.slots or Fdb.slots[w[o]]["at"] > now): Fdb.flashes.append("a picture that is not there"); return
-            words = keyed and w[25] == 0; assert (w[25:28], w[30:32]) == (((0, 0, 0) if words or not keyed else (0x21, 0x26, 0x27)), ((0x2A, 0x2C) if keyed else (0, 0))), w[22:32]      # a picture of words is not for the driver display
+            words = keyed and w[25] == 0; assert (w[25:28], w[30:32]) == (((0, 0, 0) if words or not keyed else (0x21, 0x26, 0x27)), ((0x2A, 0x20 + Fdb.slots[w[o]]["image"]) if keyed else (0, 0))), w[22:32]      # a picture of words is not for the driver display
             Fdb.shown = dict(picture=w[o] if keyed else 0, glyph=Fdb.slots[w[o]] if keyed and w[o + 3] == 0 else None, next=names[0], far=names[1], road=names[2], line=names[7], words=words)
         else: assert 0, hex(w[0])
 
@@ -3242,9 +3242,9 @@ def story_161():
     want = {(1, 5): 10, (2, 5): 6, (1, 3): 14, (2, 3): 2, (1, 6): 10, (2, 6): 6, (1, 9): 14, (2, 9): 2, (3, 14): 0}; got = {}
     for (side, what) in want: p.message(9, 0x8004, pb((1, "X"), (2, side), (3, what))); advance(5200); g = Fdb.shown["glyph"]; got[side, what] = g["route"] if g and g["symbol"] == 1 and g["direction"] * 2 == g["route"] else None
     check("every turn as an arrow that was seen in a car", got == want, got)
-    for side, angle, w in ((2, 90, 4), (2, 180, 0), (2, 270, 12), (1, 90, 12)): p.message(9, 0x8004, pb((1, "X"), (2, side), (3, 13), (5, 2), (6, angle))); advance(5200); g = Fdb.shown["glyph"]; check("a roundabout, %d" % angle, g and (g["symbol"], g["route"], g["left"]) == (16, w, side == 1), g)
+    for side, angle, w in ((2, 90, 3), (2, 180, 0), (2, 270, 9), (1, 90, 9), (2, 120, 2), (2, 240, 10)): p.message(9, 0x8004, pb((1, "X"), (2, side), (3, 13), (5, 2), (6, angle))); advance(5200); g = Fdb.shown["glyph"]; check("a roundabout, %d" % angle, g and (g["symbol"], g["route"], g["left"], g["words"]) == (16, w, side == 1, (0, 12)), g)
     lane = lambda *l: (3, b"".join(pb((1, pb((1, abs(s)), *([(2, 1)] if s < 0 else [])))) for s in l)); p.message(9, 0x8006, pb((1, pb((1, pb((1, 7))), (2, pb((1, "Y"))), lane(-4), lane(-4, 1), lane(1))))); advance(5200); g = Fdb.shown["glyph"]
-    check("lanes", g and (g["lanes"], g["open"], g["take"], g["best"]) == (3, (64, 65, 1), (64, 64, 0), (1, 1, 0)), g)
+    check("lanes", g and (g["lanes"], g["open"], g["take"], g["best"]) == (3, (64, 65, 1), (64, 64, 0), (1, 1, 0)), g); check("  their picture and place on this kind of display", (g["image"], g["place"], g["words"]) == (9, (288, 60), (1, 1)), g)
     p.message(9, 0x8004, pb((1, "Home"), (2, 3), (3, 19))); advance(1000); advance(4500); check("the end: straight on", Fdb.shown["glyph"]["route"] == 0 and Fdb.shown["road"] == "Home", Fdb.shown)
     for i in range(12): p.message(9, 0x8004, pb((1, "Q%d" % i), (2, 1 + i % 2), (3, 4))); advance(700)
     advance(5000); check("many turns in a row: the last of them", Fdb.shown["road"] == "Q11" and Fdb.shown["glyph"]["route"] == 4, Fdb.shown); advance(2000); check("no pictures are left behind", len(Fdb.slots) == 1, Fdb.slots)
@@ -3253,10 +3253,21 @@ def story_161():
     unplug(); advance(4000); check("the cable is pulled: nothing any more", not Fdb.shown); check("never off the display in between, and every answer was seen", not Fdb.flashes and not Fdb.wrong and not Fdb.held, (Fdb.flashes, Fdb.wrong)); check("no street is in the log", "Main Street" not in the_log())
 
 
+def lanes_on(p, *l): p.message(9, 0x8006, pb((1, pb((1, pb((1, 7))), (2, pb((1, "L"))), *[(3, pb((1, pb((1, abs(s)), *([(2, 1)] if s < 0 else []))))) for s in l])))); advance(5500)
+
+
+def story_193():
+    """the lanes on the fourth kind of head-up display"""
+    p = queue_on(4); p.message(9, 0x8004, pb((1, "X"), (2, 1), (3, 4))); advance(8000); g = Fdb.shown["glyph"]; check("no lanes: as before", g["lanes"] == 0 and g["image"] == 12, g)
+    for l, place in (((-4, 1, 1), (288, 85)), ((-4, 1), (318, 102)), ((-4, 1, 1, 1, 5), (228, 51))): lanes_on(p, *l); g = Fdb.shown["glyph"]; check("%d lanes" % len(l), (g["lanes"], g["image"], g["place"]) == (len(l), 12, place), g)
+    check("nothing flashed", not Fdb.flashes and not Fdb.wrong, Fdb.flashes); unplug(); advance(2500)
+
+
 def story_162():
     """DIMManager's queue: the HMI is calling, or it does not take calls; another queue; what the last run left"""
-    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "hud.shown"), "w").close(); p = queue_on(5); p.message(9, 0x8004, pb((1, "X"), (2, 1), (3, 4))); advance(2600)
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "hud.shown"), "w").close(); p = queue_on(5); p.message(9, 0x8004, pb((1, "X"), (2, 1), (3, 4))); advance(2600); step = lambda *l: lanes_on(p, *l)
     check("what the last run left is taken away first", Fdb.calls and Fdb.calls[0][1] == 4 and "what the last run left is taken away: 1" in the_log()); advance(4500); check("the arrow", Fdb.shown and Fdb.shown["glyph"])
+    step(-4, 1); g = Fdb.shown["glyph"]; check("two lanes on kind 5", g and (g["lanes"], g["image"], g["place"]) == (2, 9, (318, 72)), g)
     w32(Fdb.at + 16, 1); n = len(Fdb.calls); before = bytes(uc.mem_read(Fdb.at + 20, 64)); uc.mem_write(Fdb.at + 20, b"HMI!" * 16); advance(3000); check("the car's own HMI is calling: its call is not touched", len(Fdb.calls) == n and bytes(uc.mem_read(Fdb.at + 16, 68)) == struct.pack("<I", 1) + b"HMI!" * 16); w32(Fdb.at + 16, 0)
     advance(2000); check("then it goes on", len(Fdb.calls) > n and Fdb.shown); Fdb.takes = False; advance(9000); log = the_log()
     check("it takes no calls: three times, then given up, with a mark, and the queue is free", log.count("does not take a call") == 3 and "nothing more is tried" in log and hud_mark() and u32(Fdb.at + 16) == 0, [l for l in log.splitlines() if "[hud]" in l][-6:]); check("Android Auto goes on", props["projecting"] == 1); unplug(); advance(2500)

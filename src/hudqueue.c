@@ -102,7 +102,7 @@ static int call(const u32 *w, u32 n)                   /* 1: carried out; 0: not
 
 /* ---- the messages: what is not 0 in them ---- */
 typedef struct { u16 at, n; u32 v; } run;
-enum { GUIDE_WORDS = 363, CROSS = 67, NUMBER, SYMBOL = 70, CONNECT, ROUTE, KEEP_LEFT = 74, DIRECTION = 76, LANES = 292, LANE_OPEN = 297, LANE_TAKE = 313, LANE_BEST = 329, LANES_LEFT = 345, CLEAR_WORDS = 123 };
+enum { GUIDE_WORDS = 363, CROSS = 67, NUMBER, SYMBOL = 70, CONNECT, ROUTE, KEEP_LEFT = 74, DIRECTION = 76, IMAGE_LANES = 87, LANES_X = 260 /* the driver display's, then the head-up display's */, LANES = 292, LANE_OPEN = 297, LANE_TAKE = 313, LANE_BEST = 329, LANES_LEFT = 345, CLEAR_WORDS = 123 };
 static const run guide_runs[] = {
   { 0, 1, 0x000E000D }, { 1, 1, 1 }, { 2, 1, 3 }, { 3, 1, 1 }, { 4, 1, 7 }, { 5, 1, 10 }, { 51, 3, 1 }, { 67, 1, 1 }, { 69, 1, 0xFFFFFFFF }, { 73, 1, 1 }, { 77, 1, 19 }, { 78, 1, 1 }, { 79, 1, 0xFFFFFFFF }, { 82, 1, 15 }, { 83, 1, 19 },
   { 84, 1, 1 }, { 85, 1, 2 }, { 86, 1, 6 }, { 87, 1, 12 }, { 134, 2, 1 },
@@ -132,18 +132,24 @@ static int arrow_of(arrow *a, const hud_turn *t, int metres)
   a->symbol = 1; a->direction = (u32)t->direction;
   if (t->symbol == 2) a->direction = t->keep_left ? 3 : 5;      /* back: as a sharp turn. That sign of the car's was not seen yet */
   a->route = a->direction * 2;
-  if (t->symbol == 16) { a->symbol = 16; a->keep_left = (u32)t->keep_left; a->route = (u32)(t->route * 4 + 1) / 3 % 16; }      /* from steps of 30 degrees */
+  if (t->symbol == 16) { a->symbol = 16; a->keep_left = (u32)t->keep_left; a->route = (u32)t->route; }      /* here in steps of 30 degrees, not of 22.5: Dennisd80 saw both in a car, and for an exit to the left 9 was right and 12 straight on */
   a->lanes = (u32)t->lanes; a->lanes_left = (u32)t->lanes_left;
   memcpy(a->open, t->open, sizeof a->open); memcpy(a->take, t->take, sizeof a->take); memcpy(a->best, t->best, sizeof a->best);
   return 1;
 }
 
+/* The picture of the lanes on the head-up display, and where they are put, are others with each kind of it, as in hud/helper.c. Seen in a car: three lanes with kind 5 (Dennisd80) */
+static int kind_of_car;
+void hudq_kind(int k) { kind_of_car = k; }
+static u32 lane_picture(void) { return kind_of_car == 4 ? 12 : 9; }
 static int draw(const arrow *a, u32 number)
 {
   static u32 w[GUIDE_WORDS];
   lay(w, GUIDE_WORDS, guide_runs, sizeof guide_runs / sizeof *guide_runs);
   w[NUMBER] = number; w[SYMBOL] = a->symbol; w[ROUTE] = a->route; w[KEEP_LEFT] = a->keep_left; w[DIRECTION] = a->direction;
+  if (a->symbol == 16) { w[73] = 0; w[78] = 12; }
   w[LANES] = a->lanes; w[LANES_LEFT] = a->lanes_left;
+  if (a->lanes) { u32 n = a->lanes > 8 ? 8 : a->lanes; w[IMAGE_LANES] = lane_picture(); w[LANES_X] = 378 - 30 * n; w[LANES_X + 1] = (kind_of_car == 4 ? 17u : 12u) * (8 - n); }
   for (u32 i = 0; i < a->lanes && i < HUD_LANES; i++) { w[LANE_OPEN + i] = a->open[i]; w[LANE_TAKE + i] = a->take[i]; w[LANE_BEST + i] = a->best[i]; }
   return call(w, GUIDE_WORDS);
 }
@@ -196,7 +202,7 @@ static void put_ours(const arrow *a, u32 picture, const hud_place *p)
   u32 *px = ihu_alloc((u32)(w * h) * 6), n;
   if (!px) return;
   u32 began = GetTickCount();
-  n = a->look == LOOK_TEST ? hud_test_picture(file, p->size, px, w, h) : hud_arrow_picture(file, p->size, px, (u8 *)(px + w * h), w, h, (int)a->symbol, (int)a->keep_left, (int)a->route * 45 / 2, parts, (int)(a->look >> 5), arms_of(a));
+  n = a->look == LOOK_TEST ? hud_test_picture(file, p->size, px, w, h) : hud_arrow_picture(file, p->size, px, (u8 *)(px + w * h), w, h, (int)a->symbol, (int)a->keep_left, (int)a->route * (a->symbol == 16 ? 60 : 45) / 2, parts, (int)(a->look >> 5), arms_of(a));
   ihu_free(px);
   if (told < 60) { told++; LOG("[hud] our own picture: %dx%d, %u of %u bytes, made in %u ms; roads %x, bar %d, traffic %u", w, h, n, p->size, GetTickCount() - began, (u32)arms_of(a), parts, a->look >> 5 & 3); }
   if (!n) return;                                      /* it does not fit: the car's arrow */
@@ -206,7 +212,7 @@ static void put_ours(const arrow *a, u32 picture, const hud_place *p)
   if (!r) { LOGE("[hud] our own picture cannot be put there: the car's arrow from now on"); ours_bad = 1; }
 }
 
-typedef struct { u32 picture; int hidden, words; wchar_t next[32], far[32], road[64], line[128]; } frame;      /* picture: its number, 0 none. hidden: it is named, for the frame to stay the same, and not shown on the windscreen words: it is a picture of words, and not for the driver display */
+typedef struct { u32 picture; int hidden, words, lanes; wchar_t next[32], far[32], road[64], line[128]; } frame;      /* picture: its number, 0 none. hidden: it is named, for the frame to stay the same, and not shown on the windscreen words: it is a picture of words, and not for the driver display */
 static u32 *text(u32 *w, const wchar_t *s)
 {
   u32 n = (u32)ihu_wcslen(s);
@@ -216,7 +222,7 @@ static u32 *text(u32 *w, const wchar_t *s)
 }
 static int show(const frame *f)
 {
-  static const u8 kind[10] = { 1, 1, 1, 0x21, 0x26, 0x27, 0, 1, 0x2A, 0x2C };      /* 1 words; 0x20 and more a part of the picture */
+  const u8 kind[10] = { 1, 1, 1, 0x21, 0x26, 0x27, 0, 1, 0x2A, (u8)(0x20 + (f->lanes ? lane_picture() : 12)) };      /* 1 words; 0x20 and more a part of the picture */
   static u32 area[6 + 6 * 16 + 16 + 256 + 5];
   const wchar_t *const words[10] = { f->next, f->far, f->road, L"", L"", L"", L"", f->line, L"", L"" };      /* the first three for the driver display, the last for the windscreen */
   u32 *w = area;
@@ -347,7 +353,7 @@ static int rows_round(frame *f, u32 now)               /* 1: words of ours are t
     }
   }
   for (int k = 0; k < l.n; k++) if (is && is->id == l.ready[k].id) {
-    f->picture = l.ready[k].number; f->words = 1; l.shown = is->id; l.until = is->until; l.left_over = 0;
+    f->picture = l.ready[k].number; f->words = 1; f->lanes = 0; l.shown = is->id; l.until = is->until; l.left_over = 0;
     rows_from(k + 1);
     return 2;
   }
@@ -423,7 +429,7 @@ int hudq_round(const hud_turn *t, int metres, int seconds, u32 now)
   if (waits == 3) {
     memcpy(&there, &asked, sizeof there);
     if (f.picture) { dropto = number - 1; drops = 1; }
-    f.picture = number; f.hidden = 0; switched = now; waits = 0;
+    f.picture = number; f.lanes = there.lanes != 0; f.hidden = 0; switched = now; waits = 0;
   }
   if (!waits || !f.picture || f.hidden || fresh || mere) {     /* otherwise the last turn stays as it is, its words too */
     if (!has) f.hidden = 1;

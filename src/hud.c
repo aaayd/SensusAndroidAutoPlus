@@ -566,6 +566,7 @@ static DWORD hud_thread(void *unused)
       if (k != kind) { kind = k; LOG("[hud] the car says head-up display %d%s", k, k == 2 || k == 4 || k == 5 ? "" : ": it has none, and nothing is touched"); }
       if (k != 2 && k != 4 && k != 5) continue;
       by_queue = !ihu30() && !g_set.hud_library;
+      hudq_kind(k);
       if (!by_queue && !load_it()) { leave(0); return 0; }
       loaded = 1; since = GetTickCount(); beat = by_queue ? 0 : share->beat;
     }
