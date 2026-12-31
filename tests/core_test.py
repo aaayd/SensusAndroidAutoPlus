@@ -336,16 +336,20 @@ def main():
     p.message(1, 0x8011, pb((1, pb((1, 5))))); talk(u, p); check("the phone's colours are accepted", p.last(1, 0x8012) == [(1, 1)])
     p.message(1, 0x8014, b"\x08\1"); p.open(33); talk(u, p); check("an unknown channel is refused, not taken", p.last(33, 8) != [(1, 0)] and u.stage == RUNNING, p.last(33, 8))
     TURN, DISTANCE, SONG, PLAYING = 7, 8, 9, 10
-    ev = lambda: [e for e in u.events if e[0] >= TURN]
+    KIND, AGAIN = 14, 15                                 # for the head-up display: the phone's own number of the turn, and "it guides again"
+    ev = lambda: [e for e in u.events if e[0] >= TURN and e[0] not in (KIND, AGAIN)]
     u.events.clear(); p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); p.message(9, 0x8005, pb((1, 1350), (2, 60))); talk(u, p)
-    check("the next turn, told the old way", ev() == [(TURN, 2, 1, "Main Street"), (DISTANCE, 0, 0, "1.3 km")], ev())
+    check("the next turn, told the old way", ev() == [(TURN, 2, 1, "Main Street"), (DISTANCE, 1350, 60, "1.3 km")], ev())
     u.events.clear(); p.message(9, 0x8005, pb((1, 482), (2, 60), (3, 300000), (4, 4))); p.message(9, 0x8005, pb((1, 482), (3, 1500), (4, 5))); talk(u, p)
     check("in the phone's own unit", [e[3] for e in ev()] == ["300 mi", "1.5 mi"], ev())
     u.events.clear()
     step = lambda kind, text, road: pb((1, pb((1, kind))), (2, pb((1, text))), (4, pb((1, road))))
     p.message(9, 0x8006, pb((1, step(8, "Turn right onto High Street", "High Street")), (1, step(39, "Arrive", "")), (2, pb((1, "Home")))))
     p.message(9, 0x8007, pb((1, pb((1, pb((1, 350), (2, "350"), (3, 1))), (2, 30))), (3, pb((1, "Main Street"))))); p.message(9, 0x8006, pb((1, step(34, "", "Ring Road")))); talk(u, p)
-    check("and the new way", ev() == [(TURN, 3, 1, "Turn right onto High Street"), (DISTANCE, 0, 0, "350 m"), (TURN, 14, 1, "Ring Road")], ev())
+    check("and the new way", ev() == [(TURN, 3, 1, "Turn right onto High Street"), (DISTANCE, 350, 30, "350 m"), (TURN, 14, 1, "Ring Road")], ev())
+    check("with the phone's own number of each turn before it, in metres and seconds too", [e for e in u.events if e[0] in (KIND, DISTANCE)] == [(KIND, 8, 0, ""), (DISTANCE, 350, 30, "350 m"), (KIND, 34, 0, "")], u.events)
+    u.events.clear(); p.message(9, 0x8006, pb((1, step(1, "Head north", "High Street")))); p.message(9, 0x8007, pb((1, pb((1, pb((2, "0"), (3, 1))))))); p.message(9, 0x8003, pb((1, 3))); p.message(9, 0x8003, pb((1, 2))); p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8003, pb((1, 1))); talk(u, p)
+    check("the start of a route has number 1 and no distance; after a pause the phone says once that it guides again", [e for e in u.events if e[0] >= TURN] == [(KIND, 1, 0, ""), (TURN, 1, 1, "Head north"), (DISTANCE, 0, 0, "0 m"), (TURN, 0, 0, ""), (AGAIN, 0, 0, "")], u.events)
     LANES = 12; lane = lambda *d: (3, pb(*((1, pb(*(((1, s),) + (((2, 1),) if on else ())))) for s, on in d)))
     ahead = lambda *l: p.message(9, 0x8006, pb((1, pb((1, pb((1, 8))), (2, pb((1, "High Street"))), *l)), (1, pb((1, pb((1, 7))), lane((4, 1))))))
     u.events.clear(); ahead(lane((4, 0)), lane((1, 0), (5, 1)), lane((5, 1))); ahead(lane((4, 0)), lane((1, 0), (5, 1)), lane((5, 1))); ahead(); talk(u, p)

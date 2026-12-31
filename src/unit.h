@@ -79,6 +79,14 @@ typedef struct {
   int song_alone;                                      /* 1: with map_song, the song is there without the map. The phone goes on drawing its map, and strip.c paints it over: so the way to the display is the same */
   int hud_guidance;                                    /* 1: the next turn on the head-up display and in the driver display's own place for it (hud.c), in a car that has a head-up display. Off as it comes */
   int car_position;                                    /* 1: the phone is offered the position from the car's own GPS (an IHU 3.2). 0, as it comes: the phone uses its own */
+  int hud_way;                                         /* with hud_guidance, how the turn gets there. 0, as it comes: by a file inside the car's DIMManager.exe (hud.c, hud/helper.c).
+                                                          1: from outside, over the queue that the car's own HMI asks DIMManager by, with nothing put into it (hudout.c). Never both */
+  int hud_lanes;                                       /* hud_way 1: 1: the lanes on the head-up display too, as with the car's own navigation: there they take the place of the line of words,
+                                                          so no distance is to be read on the windscreen. 0, as it comes: the lanes are in the driver display alone. settings.txt only */
+  int hud_parts;                                       /* hud_way 1: 1, as it comes: a road's name that is too long for the line there is shown in parts, one after the other; 0: the car ends
+                                                          it in dots. hud_text_parts, settings.txt only */
+  int hud_ahead;                                       /* hud_way 1: how many seconds before a turn it is shown there, by the phone's reckoning, or the metres of that at 50 km/h, whichever is
+                                                          first; 0: all the time. 10 as it comes; hud_seconds in settings.txt */
   int live_touch;                                      /* 1: a test. The phone is told that the driver display takes fingers, and Map zoom on the settings page sends a pinch. settings.txt only */
 } settings;
 extern settings g_set;
@@ -156,7 +164,9 @@ void session_screen(int ours);                         /* the picture can be see
 void session_part(int part);                           /* how much of its height, from the top, in 1/10000: the small view is wide, and the phone is asked to fit into it */
 
 enum { ID_GOOD = 1, ID_UNUSABLE, ID_MISSING };         /* 0: not looked yet */
-typedef struct { int stage, video_bad, connected, projecting, stock_app, identity, sign, guiding, playing, exit, exit_angle;      /* exit: of the roundabout, 0: none. exit_angle: the angle its exit is drawn at, 1..360, the phone's; 0: it gave none, and then no exit is named or drawn */
+typedef struct { int stage, video_bad, connected, projecting, stock_app, identity, sign, guiding, playing, exit, exit_angle, metres, seconds, kind, again;      /* exit: of the roundabout, 0: none. exit_angle: the angle its exit is drawn at, 1..360, the phone's; 0: it gave none, and then no exit is named or drawn.
+                                                                                                                         metres, seconds: to the next turn as the phone reckons, 0: not said. kind: the phone's own number of the turn, 1: the start of a route.
+                                                                                                                         again: the phone has said that it guides again and not yet which turn. These four are for hudout.c */
                  char head[80], detail[260], turn[170], distance[60], title[170], artist[170], album[170], phone[120], lanes[64]; } ui_state;
 void session_ui(ui_state *u);
 void ui_far(char *to, int cap, const ui_state *u);     /* how far, and the exit of a roundabout: "350 m, exit 2" */
@@ -271,6 +281,18 @@ void hud_check(void);                                  /* at the start, as guide
 void hud_dare(void);
 void hud_start(void);                                  /* if the setting asks for it; once */
 void hud_end(void);
+int hud_shows(void);                                   /* 1: the helper of this run has something on the displays */
+
+/* ---- hudout.c: the head-up display from outside, with hud_way 1 ---- */
+enum { HUDOUT_OFF = 0, HUDOUT_HELD = 1,                /* 1: left alone after a run that ended badly, until the setting is chosen anew */
+       HUDOUT_NONE = 2, HUDOUT_UNKNOWN = 3,            /* the car has none; its DIMManager is neither of the two builds that are known */
+       HUDOUT_STOPPED = 4, HUDOUT_LOOKING = 5,         /* the car does not answer; the car is being looked at */
+       HUDOUT_READY = 6, HUDOUT_SHOWN = 7 };           /* waiting for the phone to guide; a turn is on the displays */
+void hudout_check(void);                               /* at the start, as hud_check */
+void hudout_dare(void);
+void hudout_start(void);                               /* if the settings ask for it; once */
+void hudout_end(void);
+int hudout_status(void);                               /* one of HUDOUT_..., for the page */
 
 /* ---- wheel.c: the voice button on the steering wheel ---- */
 void wheel_start(void);

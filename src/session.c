@@ -148,13 +148,15 @@ static void on_event(void *c, int e, int a, int b, const char *t)
   case AA_EV_EXIT: lock_in(&ui_lk); ui.exit = b >= 1 && b <= 360 ? a : 0; ui.exit_angle = b >= 1 && b <= 360 ? b : 0; other_exit = 1;      /* a number without an angle is not shown, nor an arrow drawn from it: Waze's is not the exit */ lock_out(&ui_lk); break;
   case AA_EV_TURN:                                     /* how far it was to the last turn is not left standing beside a new one. Some phones say how far first, and then which turn */
     lock_in(&ui_lk);
-    if ((a != ui.sign || other_exit || !str_eq(ui.turn, t)) && GetTickCount() - far_at > 100) ui.distance[0] = 0;
+    if ((a != ui.sign || other_exit || !str_eq(ui.turn, t)) && GetTickCount() - far_at > 100) ui.distance[0] = 0, ui.metres = ui.seconds = 0;
     other_exit = 0;
-    put(ui.turn, sizeof ui.turn, t); ui.sign = a; ui.guiding = b;
-    if (!b) ui.distance[0] = ui.lanes[0] = 0, ui.exit = ui.exit_angle = 0;
+    put(ui.turn, sizeof ui.turn, t); ui.sign = a; ui.guiding = b; ui.again = 0;
+    if (!b) ui.distance[0] = ui.lanes[0] = 0, ui.exit = ui.exit_angle = ui.metres = ui.seconds = ui.kind = 0;
     lock_out(&ui_lk);
     break;
-  case AA_EV_DISTANCE: lock_in(&ui_lk); put(ui.distance, sizeof ui.distance, t); far_at = GetTickCount(); lock_out(&ui_lk); break;
+  case AA_EV_DISTANCE: lock_in(&ui_lk); put(ui.distance, sizeof ui.distance, t); ui.metres = a; ui.seconds = b; far_at = GetTickCount(); lock_out(&ui_lk); break;
+  case AA_EV_KIND: lock_in(&ui_lk); ui.kind = a; lock_out(&ui_lk); break;      /* for hudout.c: the start of a route is no turn */
+  case AA_EV_AGAIN: lock_in(&ui_lk); ui.again = 1; lock_out(&ui_lk); break;     /* for hudout.c: the turn stays for longer, the phone will name it again */
   case AA_EV_SONG: lock_in(&ui_lk); if (a == 2) put(ui.album, sizeof ui.album, t); else if (a) put(ui.artist, sizeof ui.artist, t); else put(ui.title, sizeof ui.title, t); lock_out(&ui_lk); break;
   case AA_EV_LANES: lock_in(&ui_lk); put(ui.lanes, sizeof ui.lanes, t); lock_out(&ui_lk); break;
   case AA_EV_PLAYING: lock_in(&ui_lk); ui.playing = a; lock_out(&ui_lk); break;
@@ -300,6 +302,8 @@ void session_open(int wireless)
   ours_map = wide && old_unit();                       /* a 3.2 has the same map, and shows it with map.c and plane.c */
   c.map_ahead = ours_map ? 2 : wide ? 3 : 1;           /* the faster units take one more, and pass over what is late */
   if (wide) {                                          /* seen in a car with a 3.0 */
+    enum { NEXT_HIGH = 132 };                          /* with the turn in the driver display's own place for it (hudout.c) the car's "Next:" lies over the map from row 353 or so on:
+                                                          taken from pull request 50, measured there on a photograph of a 3.2 */
     c.map_beside = 1;
     c.map_dpi = g_set.live_dpi;
     static const int covered[3][3] = { { 80, 44, 72 }, { 40, 22, 36 }, { 0, 0, 0 } };      /* the car's own theme: the gauges lie over both sides, and the car's frame over some rows above
@@ -332,6 +336,11 @@ void session_open(int wireless)
         card = of_picture(card, ph, dh); tight = of_picture(tight, ph, dh); under = of_picture(under, ph, dh); high = ph;
         LOG("[session] the live map is asked for in %dx%d, the middle of a picture of %dx%d, and shown as %dx%d on the plane of 640x480 (%s); covered: %d at each side, %d above, %d below", pw, ph, coded_w, coded_h, dw, dh, g_set.live_fill ? "all of it, whatever its shape" : "in its own shape", c.map_edge_x, c.map_edge_top, c.map_edge_y);
       }
+    }
+    if (g_set.hud_guidance && g_set.hud_way == 1 && !old_unit() && g_set.live_area != 3 && c.map_edge_y < NEXT_HIGH) {      /* also over a number from the file: the phone would put the car behind it */
+      c.map_edge_y = NEXT_HIGH;
+      if (c.map_edge_top + c.map_edge_y > 400) c.map_edge_top = 44;
+      LOG("[session] the car writes the next turn over the lower rows of the live map: the phone is told that %d are covered below", NEXT_HIGH);
     }
     if (g_set.map_song) {
       int top = t_ours && c.map_edge_top < tight ? tight : c.map_edge_top, below = c.map_edge_y < under ? under : c.map_edge_y;
