@@ -1,7 +1,7 @@
 /* hudcar.c - the car's side of the head-up display: its DIMManager.exe, looked at; the queue into it; the requests it is given.
  *
  * DIMManager draws the turn signs of the car's own navigation, on the head-up display and in the driver display's place for
- * them. The car's HMI asks it over a piece of shared memory ("FunctionDB queue 14") and three named objects: a lock for those
+ * them. The car's HMI asks it over a piece of shared memory (a "FunctionDB queue": number 14 in an IHU 3.2) and three named objects: a lock for those
  * who write, an event that wakes DIMManager, and an event on which DIMManager waits until the caller has seen that the request
  * is done. The state word says where a request is:
  *     0 nobody   1 written, to be read   2 DIMManager reads it   4 DIMManager has done it and waits to be let go
@@ -13,6 +13,8 @@
  *  - nothing is sent before DIMManager is known to be one of the two builds that hud/helper.c knows, an IHU 3.2's and an IHU
  *    3.0's, told apart as pull request 56 does it (hudcar_check, build_of). The requests were read from the 3.2's and tried
  *    with it alone: no request has been sent to a 3.0's from outside by anybody yet. The log says which file it is;
+ *  - which queue is DIMManager's is looked up in the unit's own list of programs, and must be the one its build was asked over
+ *    in a car (listed_at): in an IHU 3.0 queue 14 is another program's (pull request 61);
  *  - it writes only into DIMManager's own queue (one that was there before, with the sizes it has), with the lock held, and
  *    only when nobody else's request is in it;
  *  - DIMManager is always let go again: if that step were left out, its main thread would wait for good, and the driver
@@ -105,8 +107,13 @@ static void file_note(const wchar_t *path, hud_car *c)
  * Each of the two builds that hud/helper.c knows keeps one object ("service") at a fixed place, that one keeps its window at
  * +0x30, and the window begins with the build's own table of functions. These three words are read out of DIMManager's memory
  * from outside, and whose table it is, is the build. The places are those of hud/helper.c. Nothing is written. */
-static const struct { const char *name; u32 service, window_table; } builds[2] = {
-  { "an IHU 3.2's, of 2021-07-15", 0x165244, 0x96864 }, { "an IHU 3.0's, of 2019-09-04", 0x160A4C, 0x9395C } };
+static const struct { const char *name; u32 service, window_table; int queue; } builds[2] = {
+  { "an IHU 3.2's, of 2021-07-15", 0x165244, 0x96864, 14 }, { "an IHU 3.0's, of 2019-09-04", 0x160A4C, 0x9395C, 13 } };
+/* queue: the number of the queue over which that build takes its requests, which is also the upper half of each request's first
+ * word. 14 was seen in three cars with an IHU 3.2 (sensus-hud-research, pull request 50, and the V60 of docs/HUD-OUTSIDE.md). 13 is
+ * what pull request 61 reports from a car with an IHU 3.0, where 14 is the queue of a program for vehicle data, and a request
+ * written there made the unit say "Failed to send vehicle data" and start again. So the number is never taken for granted: the
+ * unit's own list has to have DIMManager at it (listed_at below), or nothing is sent. */
 enum { WINDOW_AT = 0x30 };
 typedef BOOL (*read_fn)(HANDLE, const void *, void *, DWORD, DWORD *);
 
@@ -131,6 +138,9 @@ static int build_of(read_fn rd, HANDLE process, int *readable)      /* 0 or 1 of
   }
   return -1;
 }
+
+static int listed_at(void);
+static int queue_no = -1;                              /* the number of DIMManager's queue, once the unit's list has confirmed it */
 
 static int kinds(hud_car *c)                           /* what the car's settings say, as DIMManager asks them */
 {
@@ -190,6 +200,15 @@ int hudcar_check(hud_car *c)
   }
   c->build = b;
   LOG("[hudout] the car's DIMManager is %s, by its window%s", builds[b].name, wide ? " (read after opening it as the helper's way does)" : "");
+  int at = listed_at();
+  if (at != builds[b].queue) {
+    if (at == -1) LOG("[hudout] the unit's list of programs cannot be read, so it is not known which queue is DIMManager's: nothing is sent");
+    else if (at >= 0) LOG("[hudout] the unit's list has DIMManager at %d, and this build was only ever asked over queue %d: nothing is sent", at, builds[b].queue);
+    return HUD_CAR_OTHER_BUILD;
+  }
+  if (queue_no != at) hudq_close();
+  queue_no = at;
+  LOG("[hudout] the unit's list has DIMManager at %d: that is its queue", at);
   if (!hudq_open()) return HUD_CAR_NO_QUEUE;
   return HUD_CAR_OK;
 }
@@ -204,10 +223,49 @@ int hudcar_check(hud_car *c)
 #define MOST_BYTES  0x10400u
 #define ALREADY_THERE 183u                             /* ERROR_ALREADY_EXISTS */
 
-static const wchar_t QUEUE[] = L"UI_FUNCDB_QUEUE_FUNCTION_14";
-static const wchar_t LOCK[]  = L"UI_FUNCDB_QUEUE_SYNC_FUNCTION_14";
-static const wchar_t LET_GO[] = L"UI_FUNCDB_SERVER_FUNCWAIT_14";
 static const wchar_t WAKE[]  = L"EVHANDLER_EVNAME_DIMMANAGER.EXE";
+
+/* The unit keeps a list of the programs that take calls: UI_FUNCDB_SHAREDINFO_MEMORY, which src/wheel.c reads for the voice button
+ * (its size first; then at +0x80 how many there are, and from +0x88 on 128 bytes for each with its name first). A program's place
+ * in it is the number of its queue. DIMManager.exe is in it as "DIMMANAGER" (sensus-hud-research); the last one counts, should it
+ * have been started again. Only read. -1: there is no such list, -2: DIMManager is not in it, and the log says who is. */
+static int listed_at(void)
+{
+  static const char name[] = "DIMMANAGER";
+  static int said;
+  char t[400] = "";
+  int at = -1, o = 0;
+  SetLastError(0);
+  HANDLE h = CreateFileMappingW(INVALID_HANDLE_VALUE, 0, PAGE_READWRITE, 0, 0x100, L"UI_FUNCDB_SHAREDINFO_MEMORY");
+  if (!h) return -1;
+  const volatile u32 *p = GetLastError() == ALREADY_THERE ? MapViewOfFile(h, 4 /* FILE_MAP_READ */, 0, 0, 0) : 0;
+  if (p && p[0] >= 0x88 + 128) {
+    u32 room = (p[0] - 0x88) / 128, n = p[1 + 0x80 / 4];
+    if (room > 40) room = 40;
+    if (n > room) n = room;
+    at = -2;
+    for (int i = (int)n - 1; i >= 0 && at < 0; i--) {
+      const volatile WORD *w = (const volatile WORD *)(p + 1) + (0x88 + 128 * i) / 2;
+      u32 k = 0;
+      while (k < sizeof name && (w[k] == (WORD)name[k] || (name[k] && w[k] == (WORD)(name[k] | 32)))) k++;
+      if (k == sizeof name) at = i;
+    }
+    if (at < 0 && !said++) {
+      for (u32 i = 0; i < n && o < 370; i++) {
+        const volatile WORD *w = (const volatile WORD *)(p + 1) + (0x88 + 128 * i) / 2;
+        if (o) t[o++] = ' ';
+        for (int k = 0; k < 24 && w[k] && o < 395; k++) t[o++] = w[k] > 32 && w[k] < 127 ? (char)w[k] : '?';
+      }
+      t[o] = 0;
+      LOG("[hudout] DIMManager is not in the unit's list of %u programs, so it is not known which queue is its own: nothing is sent. The list: %s", n, t);
+    }
+  }
+  if (p) UnmapViewOfFile((void *)p);
+  CloseHandle(h);
+  return at;
+}
+
+static u32 ask(u32 what) { return (u32)queue_no << 16 | what; }      /* a request's first word: whose it is, and what is asked */
 
 static volatile u8 *base;
 static HANDLE map, lock_h, let_go, wake;
@@ -230,7 +288,12 @@ void hudq_close(void)
 int hudq_open(void)
 {
   u32 e;
+  wchar_t QUEUE[40], LOCK[40], LET_GO[40];
   if (base) return 1;
+  if (queue_no < 0 || queue_no > 39) return 0;         /* not before the unit's list has said which one it is */
+  wsprintfW(QUEUE, L"UI_FUNCDB_QUEUE_FUNCTION_%02d", queue_no);
+  wsprintfW(LOCK, L"UI_FUNCDB_QUEUE_SYNC_FUNCTION_%02d", queue_no);
+  wsprintfW(LET_GO, L"UI_FUNCDB_SERVER_FUNCWAIT_%02d", queue_no);
   map = CreateFileMappingW(INVALID_HANDLE_VALUE, 0, PAGE_READWRITE, 0, MAP_BYTES, QUEUE);
   e = GetLastError();
   if (!map || e != ALREADY_THERE) { LOG("[hudout] DIMManager's queue is not there (error %u)", e); hudq_close(); return 0; }
@@ -365,6 +428,7 @@ enum { D_TURN = 67, D_ROUTE = 68, D_SYMBOL = 70, D_CONNECT = 71, D_ROUTE_DIR = 7
 u32 hudq_draw(u32 *g, const hud_arrow *a, u32 route, const hud_car *c, int lanes_up, int *dim_lanes, int *hud_lanes)
 {
   memcpy(g, CAPTURED_DRAW, sizeof CAPTURED_DRAW);
+  g[0] = ask(0x000D);
   g[D_TURN] = 1; g[D_ROUTE] = route;
   g[D_SYMBOL] = a->symbol; g[D_CONNECT] = 0; g[D_ROUTE_DIR] = a->route; g[D_KEEP_LEFT] = a->keep_left;
   g[D_DIRECTION] = a->direction; g[D_LINK] = a->link; g[D_PLOT] = a->plot;
@@ -423,7 +487,7 @@ u32 hudq_show(u32 *a, u32 route, int arrow, int dim_lanes, int hud_lanes, const 
   memcpy(kinds, arrow ? KINDS_SIGN : KINDS_WORDS, sizeof kinds);
   if (arrow && (dim_lanes || hud_lanes)) { kinds[4] = dim_lanes ? 0x20u + (u32)dim_lanes : 0; kinds[9] = hud_lanes ? 0x20u + (u32)hud_lanes : 0; }
   for (int i = 0; i < 16; i++) len[i] = text[i] ? utf16_from_utf8(wide_text[i], 92, text[i]) : 0;
-  a[w++] = 0x000E0004;
+  a[w++] = ask(0x0004);
   a[w++] = 1;                                          /* the head is there */
   a[w++] = arrow && dim_lanes == 4 ? 2 : 1;            /* 1: show; 2: as the car's HMI asks when lanes go to the 8-inch driver display */
   a[w++] = 1;
@@ -447,13 +511,14 @@ u32 hudq_show(u32 *a, u32 route, int arrow, int dim_lanes, int hud_lanes, const 
 u32 hudq_away(u32 *a)                                  /* the captured request with "take away" and no places, as the project it is from sends it */
 {
   memcpy(a, CAPTURED_AWAY, sizeof CAPTURED_AWAY);
+  a[0] = ask(0x0004);
   a[2] = 0; a[4] = 0;
   return sizeof CAPTURED_AWAY / 4;
 }
 
 u32 hudq_forget(u32 *a, u32 route)
 {
-  a[0] = 0x000E000F;
+  a[0] = ask(0x000F);
   a[1] = route;
   return 2;
 }

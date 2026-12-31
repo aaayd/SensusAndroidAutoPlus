@@ -31,7 +31,8 @@
  *
  * When the car is left alone:
  *  - a car without a head-up display, and a DIMManager that is neither of the two builds that the helper's way knows (told
- *    apart as pull request 56 does it): nothing is ever sent (hudcar_check);
+ *    apart as pull request 56 does it), or one that the unit's list of programs does not have at the queue its build was asked
+ *    over: nothing is ever sent (hudcar_check);
  *  - three requests one after the other that DIMManager does not take: nothing more in this run, and not in the next ones
  *    before the setting is chosen anew;
  *  - a run that ended within the first minute after its first request (hudout.try), whatever ended it: the same.

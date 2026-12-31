@@ -102,6 +102,13 @@ and the requests were read from an IHU 3.2's; a 3.2 whose DIMManager file is ano
   start it is looked at three times, ten seconds apart, before it is given up as unknown. Nothing is written into it.
 - The file DIMManager was started from is read for the log alone: its date, and whether its code is that of the one build this
   was tried with in a car (header date `60f0631f`, CRC-32 of the code `6b0dacab`). So a report from another car says what it was.
+- Which queue is DIMManager's is never taken for granted. The unit keeps a list of the programs that take calls
+  (`UI_FUNCDB_SHAREDINFO_MEMORY`, which `src/wheel.c` already reads for the voice button), and a program's place in it is the
+  number of its queue. DIMManager must be in that list, at the number its build was asked over in a car: 14 for the IHU 3.2's,
+  13 for the IHU 3.0's. The 13 is the report of [pull request 61](https://github.com/aaayd/SensusAndroidAutoPlus/pull/61) from a
+  car with an IHU 3.0, where queue 14 belongs to a program for vehicle data, and a request written there made the unit say
+  "Failed to send vehicle data" and start again. The number is also the upper half of each request's first word. Not in the
+  list, no list, or another number: nothing is sent, and the log says what the list has.
 - The queue must be the car's own, with the sizes it has, and is written only with its lock held and nobody else's request in it.
 - The queue's lock is always given back, also when its last owner ended while holding it.
 - DIMManager is always let go after a request. A request that somebody left behind done and not let go (a program that ended in
@@ -139,7 +146,8 @@ do: it draws a sign in 0.6 s and says its word then, leaves out a request for a 
 forgotten while it is shown. 161: all the time, the pauses, a request left behind, a DIMManager that takes none, the setting on
 the page. 162: a car without a head-up display, and another build of DIMManager. 163: both ways in one run, the helper's as it
 comes, then from outside and back, and never both at it. 164: an IHU 3.0's DIMManager is taken, and one whose memory is read
-only when it is opened as the helper's way opens it. `tests/run.py` runs them with the others, `tests/page.py` has the buttons,
+only when it is opened as the helper's way opens it. 165: an IHU 3.0 with DIMManager at 13 and another program's queue at 14,
+which stays as it was, and an IHU 3.2 whose list has DIMManager elsewhere. 166: DIMManager not in the list, and no list. `tests/run.py` runs them with the others, `tests/page.py` has the buttons,
 and `tests/core_test.py` what the phone says about the distance.
 
 ## Files
@@ -161,3 +169,5 @@ they were captured in a car, which the others are made from; `src/hudout.h`.
 - [Pull request 56](https://github.com/aaayd/SensusAndroidAutoPlus/pull/56) (elliotnash), the other way made to start: how the
   two builds of DIMManager are told apart from outside is taken from it, so that both ways take the same cars. Nothing here
   touches what it changes but three lines of `src/hud.c` that ask the settings.
+- [Pull request 61](https://github.com/aaayd/SensusAndroidAutoPlus/pull/61) (SchMic2333834): that DIMManager's queue is not 14
+  in every unit, and that it is 13 in an IHU 3.0. Because of it the queue's number is looked up before anything is sent.

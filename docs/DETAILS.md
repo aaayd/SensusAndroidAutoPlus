@@ -146,7 +146,7 @@ Switching it off takes the turn away at once; the library itself stays in memory
 In the [log](#logs) look for `[hud]`: it says whether the car has a head-up display, whether the software was recognised, and what went wrong.
 
 There is a second way to the same displays, which puts nothing into `DIMManager.exe` and asks it from outside as the car's own HMI does: the button **Helper / Queue** that appears beside the switch when it is on (`hud_way = 1`).
-It shows a turn only when it is near, takes the same two DIMManagers (told apart as pull request 56 does it; tried in a car with the IHU 3.2's alone), and its lines in the log begin with `[hudout]`. Only one of the two is ever at work. See [HUD-OUTSIDE.md](HUD-OUTSIDE.md).
+It shows a turn only when it is near, takes the same two DIMManagers (told apart as pull request 56 does it; tried in a car with the IHU 3.2's alone), looks up which queue is DIMManager's in the unit's own list of programs before it sends anything, and its lines in the log begin with `[hudout]`. Only one of the two is ever at work. See [HUD-OUTSIDE.md](HUD-OUTSIDE.md).
 
 ## The small view
 Above the phone's picture, where the car itself takes the touches, stands the next turn while the phone guides (sign, distance, road), otherwise the song with its cover, otherwise the name of the app.

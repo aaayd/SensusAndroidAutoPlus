@@ -409,7 +409,7 @@ def on_call(_uc, at, _size, _):
     elif n == "InitializeCriticalSection": pass
     elif n == "CeGenRandom": uc.mem_write(arg(1), rnd.randbytes(arg(0))); r = 1
     elif n == "GetSystemTime": uc.mem_write(arg(0), struct.pack("<8H", 2026, 12, 6, 26, 9, 5, 7, 0))
-    elif n == "CreateMutexW": r = handle("mutex"); mutexes[r] = None; last_error = 183 if arg(2) and wstr(arg(2)) == "UI_FUNCDB_QUEUE_SYNC_FUNCTION_14" and Fdb.here else 0
+    elif n == "CreateMutexW": r = handle("mutex"); mutexes[r] = None; last_error = 183 if arg(2) and wstr(arg(2)) == "UI_FUNCDB_QUEUE_SYNC_FUNCTION_%02d" % Fdb.queue and Fdb.here else 0
     elif n == "ReleaseMutex": assert mutexes[arg(0)] is current; mutexes[arg(0)] = None; r = 1
     elif n == "MoveFileW":
         a, b = real(wstr(arg(0))), real(wstr(arg(1)))
@@ -418,8 +418,8 @@ def on_call(_uc, at, _size, _):
     elif n == "CreateFileMappingW":                      # only what the unit has made may be opened; nothing new may stay
         assert arg(0) == 0xFFFFFFFF and arg(2) == 4
         if wstr(arg(5)) == "AAProdigy_hud": assert arg(4) == 4096; Hud.at = Hud.at or alloc(4096); shared["AAProdigy_hud"] = Hud.at
-        if wstr(arg(5)) == "UI_FUNCDB_QUEUE_FUNCTION_14" and Fdb.here and not Fdb.at:
-            assert arg(4) == 0x10410; Fdb.at = alloc(0x10410); w32(Fdb.at, 0x10410, 0x10400, 0, 0, Fdb.left, 0); shared["UI_FUNCDB_QUEUE_FUNCTION_14"] = Fdb.at; every.append(Fdb.live); Fdb.held = Fdb.left == 4
+        if wstr(arg(5)) == "UI_FUNCDB_QUEUE_FUNCTION_%02d" % Fdb.queue and Fdb.here and not Fdb.at:
+            assert arg(4) == 0x10410; Fdb.at = alloc(0x10410); w32(Fdb.at, 0x10410, 0x10400, 0, 0, Fdb.left, 0); shared["UI_FUNCDB_QUEUE_FUNCTION_%02d" % Fdb.queue] = Fdb.at; every.append(Fdb.live); Fdb.held = Fdb.left == 4
         r = handle(None); maps[r] = shared.get(wstr(arg(5))); last_error = 183 if maps[r] else 0
     elif n == "MapViewOfFile": r = maps[arg(0)]; assert arg(1) == 4 or (arg(1) == 6 and r == Hud.at) or (r and r == Fdb.at), "only for reading"
     elif n == "OpenProcess": assert arg(2) == 0x777; Fdb.opens.append(arg(0)); r = handle("DIMManager"); Fdb.wide[r] = arg(0) == 0x1F0FFF
@@ -1028,11 +1028,22 @@ class Fdb:
     calls, slots, shown, seen, ignored, flashes, wrong, words = [], {}, None, [], [], [], [], []
     memory, reads, wide, narrow = {}, [], {}, True       # what of DIMManager's memory can be read from outside: the three words that say which build it is
     names, FILE, opens = {"UI_FUNCDB_SERVER_FUNCWAIT_14": 0, "EVHANDLER_EVNAME_DIMMANAGER.EXE": 0}, "\\SD2\\APL\\DIMManager.exe", []      # opens: what DIMManager was opened for
+    queue, other = 14, 0                                 # the number of its queue, which the unit's list of programs says; other: the queue of another program, where it is not 14
 
-    def on(kind=5, date=0x60F0631F, good=True, build=0):
+    def on(kind=5, date=0x60F0631F, good=True, build=0, queue=None, listed=True):
         """the unit has a head-up display of this kind, and a DIMManager that is build 0 (an IHU 3.2's), 1 (an IHU 3.0's) or None (another): its service, the window of that, and whose table of
-        functions the window begins with, as pull request 56 reads them. Its file has the date and the sum of the one that was tried in a car: a file of nothing, made to have that sum"""
+        functions the window begins with, as pull request 56 reads them. Its file has the date and the sum of the one that was tried in a car: a file of nothing, made to have that sum.
+        queue: where the unit's list of programs has it, and so the number of its queue: 14 in an IHU 3.2, 13 in an IHU 3.0 (pull request 61), where 14 is another program's. listed False:
+        it is not in the list; None: there is no list"""
         Fdb.here, Fdb.kind = True, kind
+        Fdb.queue = queue if queue is not None else 13 if build == 1 else 14
+        Fdb.names = {"UI_FUNCDB_SERVER_FUNCWAIT_%02d" % Fdb.queue: 0, "EVHANDLER_EVNAME_DIMMANAGER.EXE": 0}
+        if listed is not None:
+            info = unit_memory("UI_FUNCDB_SHAREDINFO_MEMORY", 0x43C4); them = ["HMIMAIN", "TEL", "RADIO", "PLAYER", "BT"] + ["P%d" % i for i in range(5, 20)]
+            if listed: them[Fdb.queue] = "DIMMANAGER"
+            for i, name in enumerate(them): wput(info + 0x88 + 128 * i, name)
+            w32(info + 0x80, len(them))
+        if Fdb.queue != 14: Fdb.other = shared["UI_FUNCDB_QUEUE_FUNCTION_14"] = alloc(0x10410); w32(Fdb.other, 0x10410, 0x10400, 0, 0, 0, 0x00210000)
         service, table = ((0x165244, 0x96864), (0x160A4C, 0x9395C))[build or 0]
         Fdb.memory = {service: 0x2A0000, 0x2A0030: 0x2B0000, 0x2B0000: table if build is not None else 0x97000}
         for name in Fdb.names: Fdb.names[name] = handle(None); events[Fdb.names[name]] = False
@@ -1076,6 +1087,8 @@ class Fdb:
     def do(w):
         Fdb.calls.append((int(now), w[0] & 0xFFFF))
         if Hud.at and Hud.runs and u32(Hud.at + 44): Fdb.wrong.append((int(now), "a request from outside while the helper has something on the displays"))
+        if w[0] >> 16 != Fdb.queue: Fdb.wrong.append((int(now), "a request that is not DIMManager's: %08x" % w[0]))
+        w = (w[0] & 0xFFFF | 0x000E0000,) + tuple(w[1:])
         if w[0] == 0x000E000D:                           # draw
             assert len(w) == 363 and w[67] == 1 and w[292] <= 8, (len(w), w[67], w[292])
             Fdb.slots[w[68]] = dict(at=now + Fdb.draws, symbol=w[70], route=w[72], left=w[74], direction=w[76], lanes=w[292], kinds=w[86:86 + w[85]]); Fdb.mute or Fdb.say(after=Fdb.draws)
@@ -3301,6 +3314,34 @@ def story_164():
     p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8006, pb((1, pb((1, pb((1, 7))), (2, pb((1, "Main Street"))))))); p.message(9, 0x8007, pb((1, pb((1, pb((1, 50), (2, "50"), (3, 1))), (2, 5))))); advance(4000)
     check("and the turn is shown from outside", Fdb.shown and Fdb.shown["line"] == "50 m Main Street" and Fdb.shown["sign"] and Fdb.shown["sign"]["direction"] == 6 and props["hudState"] == 7, (Fdb.shown, props["hudState"]))
     hud_sound()
+
+
+def story_165():
+    """which queue is DIMManager's: the unit's own list of programs says it. In an IHU 3.0 it is 13, and 14 is another program's (pull request 61); where the list has it at a number that
+    its build was never asked over, nothing is sent"""
+    if CPU == "A9": make_30(); Fdb.on(build=1, date=0x5D6FEC01); before = bytes(uc.mem_read(Fdb.other, 0x80))
+    else: Fdb.on(queue=15)
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("hud_guidance = 1\r\nhud_way = 1\r\nhud_seconds = 0\r\n"); start(); place(4); advance(5000); early = props["hudState"]; advance(25000)
+    p = new_phone(); plug(p); check("up", session(p))
+    p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8006, pb((1, pb((1, pb((1, 7))), (2, pb((1, "Main Street"))))))); p.message(9, 0x8007, pb((1, pb((1, pb((1, 50), (2, "50"), (3, 1))), (2, 5))))); advance(6000); log = the_log()
+    if CPU == "A9":
+        check("an IHU 3.0: the list has DIMManager at 13, and that is the queue that is opened", "the unit's list has DIMManager at 13: that is its queue" in log and Fdb.queue == 13 and Fdb.at, [l for l in log.split("\n") if "[hudout]" in l][-6:])
+        check("the turn is shown over it, each request with 13 in its first word", Fdb.shown and Fdb.shown["line"] == "50 m Main Street" and Fdb.shown["sign"] and len(Fdb.calls) >= 2 and not Fdb.wrong and props["hudState"] == 7, (Fdb.shown, Fdb.calls, Fdb.wrong, props["hudState"]))
+        check("and queue 14, which is another program's there, is as it was", bytes(uc.mem_read(Fdb.other, 0x80)) == before)
+    else:
+        check("an IHU 3.2 whose list has DIMManager at 15: looked at three times, then left alone, and the page says so", early == 5 and log.count("the unit's list has DIMManager at 15, and this build was only ever asked over queue 14: nothing is sent") == 3 and props["hudState"] == 3, (early, props["hudState"], [l for l in log.split("\n") if "[hudout]" in l][-6:]))
+        check("no queue is opened, neither 14 nor 15, and nothing is asked", not Fdb.at and not Fdb.calls and not any(events[h] for h in Fdb.names.values()), (Fdb.at, Fdb.calls))
+
+
+def story_166():
+    """DIMManager is not in the unit's list of programs, or there is no list: it is not known which queue is its own, and nothing is sent"""
+    Fdb.on(listed=False if CPU == "A9" else None)
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("hud_guidance = 1\r\nhud_way = 1\r\nhud_seconds = 0\r\n"); start(); place(4); advance(30000)
+    p = new_phone(); plug(p); check("up", session(p))
+    p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8006, pb((1, pb((1, pb((1, 7))), (2, pb((1, "Main Street"))))))); p.message(9, 0x8007, pb((1, pb((1, pb((1, 50), (2, "50"), (3, 1))), (2, 5))))); advance(6000); log = the_log()
+    if CPU == "A9": check("not in the list: said once, with who is in it", log.count("DIMManager is not in the unit's list of 20 programs") == 1 and "The list: HMIMAIN TEL RADIO PLAYER BT P5" in log, [l for l in log.split("\n") if "[hudout]" in l][-6:])
+    else: check("no list: said each of the three times", log.count("the unit's list of programs cannot be read") == 3, [l for l in log.split("\n") if "[hudout]" in l][-6:])
+    check("the queue that it has in other cars is not opened, nothing is asked, and the page says that this is not for this car", not Fdb.at and not Fdb.calls and props["hudState"] == 3, (Fdb.at, Fdb.calls, props["hudState"]))
 
 
 def story_163():
