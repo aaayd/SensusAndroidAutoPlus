@@ -1,9 +1,9 @@
 /* settings.c - data\settings.txt: lines "name = value". The same file on a USB stick, in the folder AAProdigy, is taken over. */
 #include "unit.h"
 
-settings g_set = { 720, 30, 100, 1, 0, 0, 4, 0, 1, 1, 0, 748, 856, 1, 2, 0, 240, 1, "", "", 0, 1, 1, 0, 0, 0, 0, 1, 20, 140, 0, 0, 0, 1, -1, -1, -1, 0, 0, 175, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0 };
+settings g_set = { 720, 30, 100, 1, 0, 0, 4, 0, 1, 1, 0, 748, 856, 1, 2, 0, 240, 1, "", "", 0, 1, 1, 0, 0, 0, 0, 1, 20, 140, 0, 0, 0, 1, -1, -1, -1, 0, 0, 175, 0, 0, 3, 0, 0, 0, 0, 0, 1, 1080, 0, 0 };
 static const struct { const char *name; int *at, from, to; } all[] = {
-  { "map_song", &g_set.map_song, 0, 1 }, { "song_alone", &g_set.song_alone, 0, 1 }, { "car_position", &g_set.car_position, 0, 1 }, { "hud_guidance", &g_set.hud_guidance, 0, 1 }, { "live_map_touch", &g_set.live_touch, 0, 1 },
+  { "map_song", &g_set.map_song, 0, 1 }, { "song_alone", &g_set.song_alone, 0, 1 }, { "car_position", &g_set.car_position, 0, 1 }, { "hud_guidance", &g_set.hud_guidance, 0, 1 }, { "map_smooth", &g_set.map_smooth, 0, 1 }, { "resolution_30", &g_set.lines_30, 720, 1080 }, { "live_map_touch", &g_set.live_touch, 0, 1 },
   { "resolution", &g_set.resolution, 480, 1080 }, { "fps", &g_set.fps, 30, 60 }, { "size", &g_set.size, 60, 180 }, { "microphone", &g_set.mic, 0, 1 },
   { "night", &g_set.night, 0, 2 }, { "hide_clock", &g_set.hide_clock, 0, 1 }, { "pictures_ahead", &g_set.unacked, 1, 12 }, { "right_hand_drive", &g_set.right_hand_drive, 0, 1 },
   { "take_over", &g_set.take_over, 0, 2 }, { "guidance_over_radio", &g_set.radio_guidance, 0, 1 }, { "keep_pictures", &g_set.sample, 0, 1 }, { "protocol", &g_set.protocol, 1, 7 },
@@ -51,6 +51,7 @@ int settings_text(const char *t, u32 n)
     if (k == COUNT) LOGE("[settings] %s is not known", name);
   }
   if (g_set.resolution != 480 && g_set.resolution != 1080) g_set.resolution = 720;
+  if (g_set.lines_30 != 720) g_set.lines_30 = 1080;
   if (g_set.fps != 60) g_set.fps = 30;
   if (g_set.dpi && g_set.dpi < 60) { LOGE("[settings] dpi = %d is not possible (60 to 400, or 0)", g_set.dpi); g_set.dpi = 0; }
   lock_out(&lk);
@@ -85,7 +86,7 @@ void settings_load(void)
     if (had) settings_save();
   }
   if (g_set.defaults < 2) {                            /* once more: who still has the picture as it came, 720p lying, gets the upright one, of which more fits this screen. Any other choice is the user's
-                                                          and stays. Not on an IHU 3.0, which has the one size. A phone that sends no upright picture gets the lying one again, see session_smaller */
+                                                          and stays. Not on an IHU 3.0, which has a choice of its own, resolution_30. A phone that sends no upright picture gets the lying one again, see session_smaller */
     if (g_set.resolution == 720 && !g_set.portrait && !ihu30()) { g_set.portrait = 1; LOG("[settings] the picture is upright from now on, 720x1280: set once, and to be changed under Resolution"); }
     g_set.defaults = 2;
     if (had) settings_save();

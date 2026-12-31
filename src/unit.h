@@ -79,6 +79,8 @@ typedef struct {
   int song_alone;                                      /* 1: with map_song, the song is there without the map. The phone goes on drawing its map, and strip.c paints it over: so the way to the display is the same */
   int hud_guidance;                                    /* 1: the next turn on the head-up display and in the driver display's own place for it (hud.c), in a car that has a head-up display. Off as it comes */
   int car_position;                                    /* 1: the phone is offered the position from the car's own GPS (an IHU 3.2). 0, as it comes: the phone uses its own */
+  int map_smooth;                                      /* an IHU 3.0. "Map motion" on the Advanced screen. 1, as it comes: the smoother live map, see cluster.c. 0: drawn as before */
+  int lines_30;                                        /* an IHU 3.0: the main picture has 1080 lines, as it comes, or 720. Back to 720 by itself if the unit's filters do not do it, see session_720 */
   int live_touch;                                      /* 1: a test. The phone is told that the driver display takes fingers, and Map zoom on the settings page sends a pinch. settings.txt only */
   int keep_radio;                                      /* 1: a phone that wants to play as it connects, without anybody having asked for it in the car, does not get the car's sound: a radio that plays goes on. 0, as it comes: it gets it */
 } settings;
@@ -113,6 +115,7 @@ int session_ready(void);                               /* 1: they are there and 
 int session_crossed(void);                             /* 1: before the session was up, bytes came that were not meant for it, or some were missing */
 int session_silent(void);                              /* 1: over Wi-Fi it took the connection and never answered */
 int session_built_in(void);                            /* 1: the built-in certificate is in use, 0: your own from a stick */
+int  session_720(const char *why);                      /* an IHU 3.0 that was at 1080 lines: 720 from now on. 0: it was not */
 void session_smaller(void);                            /* the decoder cannot do it at this size: 480p from now on, and once more */
 int session_dpi_normal(void);                         /* what size 100 % is in dpi, with the picture that is set */
 void session_open(int wireless);                             /* a phone is at the other end */
@@ -247,6 +250,7 @@ typedef struct { const u8 *y, *u, *v; int y_row, uv_row, w, h; } cluster_picture
 void row_to_bgra(u32 *to, const u8 *y, const u8 *u, const u8 *v, int n);     /* convert.c */
 u64 row_differs(const u32 *a, const u32 *b, int n);
 u64 row_moved(const u32 *a, const u32 *b, int n, u32 *any);
+u32 row_put(u8 *to, u32 *was, const u32 *line, int n, u32 *any, int all);
 void plane_check(void);                                /* at the start, as video_check */
 void plane_dare(void);
 int plane_held(void);                                  /* 1: left alone, as the last run ended while it was starting */
@@ -258,6 +262,10 @@ int plane_busy(void);                                  /* 1: it has not been giv
 int plane_draw(const cluster_picture *p, int turn);   /* turn: with strip.c's card over it. 0: it does not work */
 void plane_close(void);
 void plane_forget(void);
+enum { WAY_PLAIN, WAY_ONE, WAY_SMOOTH };                /* how the live map is painted. WAY_PLAIN: not on an IHU 3.0, or map_smooth = 0. WAY_SMOOTH: an IHU 3.0. WAY_ONE: one too, without the memory or the thread for that */
+void plane_way(int way);                               /* for the next time it opens; cluster.c's */
+u32 plane_wrote(void);                                 /* how much of the picture was written since the last question, in percent */
+u32 worked_ms(void);                                   /* how long this thread has had a processor */
 /* ---- guide.c: the car's own source for spoken directions, with a volume of its own ---- */
 void guide_check(void);                                /* at the start: a run that ended while it was starting is not followed by another try */
 void guide_dare(void);                                 /* the setting is chosen anew */

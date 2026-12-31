@@ -48,7 +48,7 @@ class Host(C.Structure):
     VIDEO = C.CFUNCTYPE(None, C.c_void_p, C.POINTER(C.c_ubyte), C.c_uint32, C.c_uint32, C.c_int)
     AUDIO = C.CFUNCTYPE(None, C.c_void_p, C.c_int, C.POINTER(C.c_ubyte), C.c_uint32)
     COVER = C.CFUNCTYPE(None, C.c_void_p, C.POINTER(C.c_ubyte), C.c_uint32)
-    MAP = C.CFUNCTYPE(None, C.c_void_p, C.POINTER(C.c_ubyte), C.c_uint32, C.c_int)
+    MAP = VIDEO
     WAKE, MS = C.CFUNCTYPE(None, C.c_void_p), C.CFUNCTYPE(C.c_uint32, C.c_void_p)
     _fields_ = [("ctx", C.c_void_p), ("log", LOG), ("event", EVENT), ("video", VIDEO), ("audio", AUDIO), ("wake", WAKE), ("ms", MS), ("cover", COVER), ("map", MAP), ("turn_picture", COVER), ("aac", COVER)]
 
@@ -89,7 +89,7 @@ class Unit:
                          Host.VIDEO(lambda _, p, n, ts, c: self.video.append((C.string_at(p, n), ts, c))),
                          Host.AUDIO(lambda _, s, p, n: self.audio.__setitem__(s, self.audio[s] + C.string_at(p, n))), Host.WAKE(lambda _: None), Host.MS(lambda _: self.now),
                          Host.COVER(lambda _, p, n: self.covers.append(C.string_at(p, n) if n else b"")),
-                         Host.MAP(lambda _, p, n, c: self.maps.append((C.string_at(p, n), c))), Host.COVER(lambda _, p, n: self.turn_pictures.append(C.string_at(p, n) if n else b"")), Host.COVER(lambda _, p, n: setattr(self, "aac", self.aac + C.string_at(p, n))))
+                         Host.MAP(lambda _, p, n, ts, c: self.maps.append((C.string_at(p, n), ts, c))), Host.COVER(lambda _, p, n: self.turn_pictures.append(C.string_at(p, n) if n else b"")), Host.COVER(lambda _, p, n: setattr(self, "aac", self.aac + C.string_at(p, n))))
         self.s = C.c_void_p(L.aa_new(C.byref(self.host), ALLOC, FREE))
         self.outbuf = C.create_string_buffer(0x4000)
 
@@ -410,8 +410,8 @@ def main():
     check("the big one is as before, without a kind", not [f for f, _ in p.services[1][1] if f in (6, 7)])
     p.open_all(); talk(u, p); check("set up, but it waits for the big picture", p.last(11, 0x8003) is not None and p.last(11, 0x8008) is None and u.stage == RUNNING)
     p.message(1, 0x8001, pb((1, 1), (2, 0))); p.data(1, 0, b"\0\0\0\1\x65big"); talk(u, p); check("then it is wanted", p.last(11, 0x8008) == [(1, 1)], p.last(11, 0x8008))
-    p.message(11, 0x8001, pb((1, 7), (2, 0))); p.message(11, 1, b"SPS"); p.data(11, 5, b"picture"); talk(u, p)
-    check("it comes, and does not mix with the big one", (MAP, 1, 0, "") in u.events and u.maps == [(b"SPS", 1), (b"picture", 0)] and u.video[-1][0].endswith(b"big"), u.maps)
+    p.message(11, 0x8001, pb((1, 7), (2, 0))); p.message(11, 1, b"SPS"); p.data(11, 5000, b"picture"); talk(u, p)
+    check("it comes with the phone's time for it, in ms, and does not mix with the big one", (MAP, 1, 0, "") in u.events and u.maps == [(b"SPS", 0, 1), (b"picture", 5, 0)] and u.video[-1][0].endswith(b"big"), u.maps)
     check("no answer until it is done", 11 not in p.acks); u.map_done(1); talk(u, p); check("which holds the phone back", p.acks[11] == 1 and p.last(11, 0x8004)[0] == (1, 7), p.last(11, 0x8004))
     p.message(11, 0x8007, pb((1, 0), (2, 1), (3, 0))); talk(u, p); check("asked for, answered on its own channel", [x[3] for x in p.got if x[0] == 11 and x[2] == 0x8008] == [[(1, 1)], [(1, 1)]])
     n = len(p.got); u.map_again(); talk(u, p); check("a whole picture is asked for by a moment without", [x[3] for x in p.got[n:] if x[0] == 11 and x[2] == 0x8008] == [[(1, 2)], [(1, 1)]])

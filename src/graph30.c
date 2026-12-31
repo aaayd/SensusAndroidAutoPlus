@@ -62,7 +62,7 @@ static volatile int nowhere;                           /* the picture has no pla
 static int up_x, up_y, up_w, up_h, aside, waits = -2;  /* aside: something else took the display; the picture waits for the mode it knew */
 /* Something covers the screen, the car has said: see graph30_car_says. covered: the number of that word; home: the display's mode before it, if
  * the picture was up; went: the display has changed since */
-enum { CAR_LEAST = 1000, CAR_MOST = 5000, CAR_BACK = 500 };
+enum { CAR_LEAST = 1000, CAR_MOST = 2000, CAR_BACK = 500 };
 static volatile int covered, words, uncovered, home, went, cover_word, cover_up;
 static volatile u32 cover_at;
 static u32 back_at;
@@ -733,7 +733,8 @@ static int show(int old)
  * chosen, the camera's mode on the display 0.5 to 0.7 s later (five times of five), the old mode when R is over, and often no word after that,
  * nor a second 0 when R is chosen once more. So a word only takes the picture away sooner, and the display's mode decides when it may come back
  * and is watched as before. Without a change of the display, the parking sensors for one, it holds for
- * five seconds at most. It is followed however often that happens: five seconds without a picture are nothing beside a black camera. */
+ * two seconds at most: the camera came 549 to 754 ms after the word, nine times of nine, and one that comes later takes the picture away by the
+ * display's mode. It was five seconds, and in a car that was a black screen when driving off. It is followed however often that happens. */
 void graph30_car_says(int s)
 {
   u32 t = GetTickCount();

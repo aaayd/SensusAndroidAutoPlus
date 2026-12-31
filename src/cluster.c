@@ -4,7 +4,11 @@
  * A part of the stream only makes sense after the one before it. So when one is lost, all are, up to the next whole picture, which
  * the phone is asked for. Every part is confirmed to the phone, the lost ones too, but only by the thread, as soon as it is decoded:
  * the next one comes while this one is drawn. When the decoder does not keep up, the phone sends less; when the drawing does not,
- * all are decoded, but what is late is not drawn. With a slow decoder that would win nothing: there every picture is drawn. */
+ * all are decoded, but what is late is not drawn. With a slow decoder that would win nothing: there every picture is drawn.
+ *
+ * On an IHU 3.0 a second thread paints. In a car the one thread was busy for 97 of 100 ms while the map moved, half of it with each
+ * of the two, and 17 of 30 pictures were shown. The decoder then only copies its picture into ring.c and goes on. Everything of the display (put, shut_display)
+ * belongs to one of the two threads from a map's first picture until all is closed, never to both; which one is only chosen while all is closed. */
 #include "cluster.h"
 #include "strip.h"
 #include "signs.h"
@@ -13,13 +17,14 @@
 #define PART_MOST (1024u * 1024)
 #define LATE_MOST 2                                    /* so many may be passed over before one is drawn all the same */
 #define LATE_MS 50                                     /* from its arrival until it is decoded */
-static struct { u8 *p; u32 n, cap, stream, at; int whole; } slot[SLOTS];
-static u32 slot_in, slot_out;
+static struct { u8 *p; u32 n, cap, stream, at, number, ts; int whole; } slot[SLOTS];
+static u32 slot_in, slot_out, parts;                   /* parts: counts what the phone has sent, the lost ones too */
 
 static lock lk;
 static HANDLE work;
 static int on, blind, asking;                          /* blind: up to the next whole picture; asking: which the phone is to send */
 static u32 stream, owed, lost;                         /* stream: counts cluster_start; owed: parts to be confirmed */
+static struct { u32 last, gap, gaps, n, usual; } arrive;       /* between two parts of a stream, as they come from the phone: the longest, how many over 50 ms, how many came, and what is usual, in 1/16 ms. Under lk */
 static struct { int x, y, w, h; } crop;
 static u8 config[1024];                                /* the stream's settings: they go in front of every whole picture */
 static u32 config_n;
@@ -35,7 +40,7 @@ int picture_whole(const u8 *p, u32 n)
 }
 
 /* ---- from the phone's thread: only a copy ---- */
-static int store(const u8 *p, u32 n, int whole)
+static int store(const u8 *p, u32 n, u32 ts, int whole)
 {
   u32 i = slot_in % SLOTS, front = whole ? config_n : 0, all = front + n;
   if (slot_in - slot_out >= SLOTS || n > PART_MOST) return 0;
@@ -48,14 +53,13 @@ static int store(const u8 *p, u32 n, int whole)
   }
   memcpy(slot[i].p, config, front);
   copy_fast(slot[i].p + front, p, n);
-  slot[i].n = all; slot[i].whole = whole; slot[i].stream = stream; slot[i].at = GetTickCount();
+  slot[i].n = all; slot[i].whole = whole; slot[i].stream = stream; slot[i].at = GetTickCount(); slot[i].number = parts; slot[i].ts = ts;
   slot_in++;
   return 1;
 }
 
 void cluster_push(const u8 *p, u32 n, u32 ts, int is_config)
 {
-  (void)ts;
   if (!work) return;
   lock_in(&lk);
   if (!on) ;
@@ -64,7 +68,14 @@ void cluster_push(const u8 *p, u32 n, u32 ts, int is_config)
     owed++;
   } else {
     int whole = picture_whole(p, n);
-    if ((!blind || whole) && store(p, n, whole)) { if (whole) blind = asking = 0; }
+    u32 at = GetTickCount(), gap = arrive.last ? at - arrive.last : 0;
+    if ((int)gap < 0) gap = 0;                         /* last is made odd, so it can lie a millisecond ahead */
+    parts++;
+    arrive.last = at | 1; if (gap > arrive.gap) arrive.gap = gap;
+    arrive.gaps += gap > 50; arrive.n++;
+    if (!arrive.usual) arrive.usual = 533;
+    if (gap <= 100) arrive.usual += ((int)(gap * 16) - (int)arrive.usual) / 16;      /* it sends 30 a second, or fewer: 20, say, evenly, is no fault of ours */
+    if ((!blind || whole) && store(p, n, ts, whole)) { if (whole) blind = asking = 0; }
     else {
       if (!blind) LOGE("[cluster] a part of %u bytes is lost: the map is not drawn fast enough", n);
       blind = asking = 1;
@@ -96,6 +107,12 @@ int cluster_turn(void)                                 /* our own sign, when the
   return w || plays || alone;
 }
 static volatile int decoding, showing, tried;          /* what is open, set by the thread only. tried: the display was asked for */
+static volatile int at_it;                             /* the decoder's thread has a part in hand: it may be opening something. Under lk */
+static volatile int split, painting;                   /* split: the painter has the display; painting: it is at it. Both under lk */
+static int chosen, way;                                /* the decoder's thread: it has been chosen how this map is painted; WAY_ONE and so on */
+static HANDLE paint_now;                               /* for the painter. 0: there is none */
+static const char *volatile trouble;                   /* from the painter: why it cannot go on, */
+static volatile u32 trouble_of;                        /* with which stream */
 static int shared;                                     /* memory of its own does not work here: the map goes into the car's two buffers */
 
 /* In memory of its own first (plane.c), where the car's navigation does not draw. 0: not at all */
@@ -104,17 +121,102 @@ static const char *put(const cluster_picture *p, int x, int y, int w, int h)
   int turn = cluster_turn();
   if (!shared && ihu30() && w == CLUSTER_W && h == CLUSTER_H && x == (p->w - w) / 2 && y == (p->h - h) / 2 && plane_draw(p, turn)) { showing = 1; return 0; }
   if (plane_stopped()) return "the app closes";
-  if (!shared) { shared = 1; plane_close(); LOG("[cluster] the map shares the car's own two buffers: its navigation may come in between"); }
-  if (!tried) { tried = 1; if (!clusterout_open()) return "the display cannot be had"; showing = 1; }
+  if (!shared) { shared = 1; plane_close(); pace_reset(); LOG("[cluster] the map shares the car's own two buffers: its navigation may come in between"); }
+  if (!tried) {
+    tried = 1;
+    if (!clusterout_open()) { clusterout_close(); tried = 0; return "the display cannot be had"; }      /* the next session, which may have begun already, asks anew */
+    showing = 1;
+  }
   return clusterout_draw(p, x, y, w, h) ? 0 : "it cannot be drawn";
 }
-static void shut(void)
+static void shut_display(void)                         /* by the thread that has it */
 {
   plane_close(); plane_forget(); shared = 0;
   if (tried) clusterout_close();                       /* also after a refusal, or it would stay refused */
+  tried = 0; showing = 0;
+}
+static void shut(void)                                 /* by the decoder's thread */
+{
+  int was = decoding || showing, all = 0;
+  if (!split) shut_display(); else SetEvent(paint_now);
   if (decoding) clusterdec_close();
-  if (decoding || showing) LOG("[cluster] closed");
-  decoding = showing = tried = 0;
+  decoding = 0;
+  if (was) LOG("[cluster] closed");
+  lock_in(&lk);
+  if (split && !painting && !showing && !tried) { split = 0; all = 1; }      /* from here on the painter touches nothing */
+  lock_out(&lk);
+  if (all) ring_close();
+  if (!split) chosen = 0;
+}
+
+/* ---- how even it is, for every way in the same words, so that they can be compared ---- */
+static const char *const name[] = { "plain", "one thread", "smooth" };
+static void count(u32 number, u32 at, u32 ts, u32 stream_of, int passed)
+{
+  static struct { u32 since, shown, passed, steps, off, stay[4], delay, most, err, err_most; } s;
+  static u32 last, last_number, last_at, last_ts, of;
+  u32 now = GetTickCount(), stay = now - last, d = now - at;
+  if (stream_of != of || !last || stay > 1000) { of = stream_of; memset(&s, 0, sizeof s); s.since = now; plane_wrote(); lock_in(&lk); arrive.gap = arrive.gaps = arrive.n = 0; lock_out(&lk); }      /* also after a red light: the phone sends nothing then */
+  else {
+    lock_in(&lk); u32 moved = (number - last_number) * arrive.usual / 16; lock_out(&lk);
+    u32 came = at - last_at;                           /* moved: how far the map has moved on, in ms */
+    if (came > moved + 25) moved = came;               /* the phone itself paused */
+    u32 step = ts - last_ts, e = step > stay ? step - stay : stay - step;      /* how much the map jumps ahead or stands still, against the phone's own clock */
+    if (e > 1000) e = 1000;
+    s.err += e; if (e > s.err_most) s.err_most = e;
+    s.steps++; s.off += (stay > moved ? stay - moved : moved - stay) > 8;
+    s.stay[stay < 26 ? 0 : stay < 42 ? 1 : stay < 59 ? 2 : 3]++;
+  }
+  last = now | 1; last_number = number; last_at = at; last_ts = ts;
+  s.shown++; s.passed += (u32)passed; s.delay += d; if (d > s.most) s.most = d;
+  d = now - s.since;
+  if (d < 5000 || !s.steps) return;
+  lock_in(&lk); u32 gap = arrive.gap, gaps = arrive.gaps, sent = arrive.n; arrive.gap = arrive.gaps = arrive.n = 0; lock_out(&lk);
+  u32 wrote = plane_wrote();
+  LOGD("[map way] %s: %u.%u a second, %u passed over; %u of 100 steps uneven; stayed under 26 ms %u, to 41 %u, to 58 %u, longer %u; %u ms from the phone to the display, %u at most; %u of 100 points written; the phone itself: %u.%u a second, %u ms at most between two, %u over 50; steps %u ms off the phone's clock, %u at most; held %d ms",
+      name[way], s.steps * 1000 / d, s.steps * 10000 / d % 10, s.passed, s.off * 100 / s.steps, s.stay[0], s.stay[1], s.stay[2], s.stay[3], s.delay / s.shown, s.most, wrote, sent * 1000 / d, sent * 10000 / d % 10, gap, gaps, s.err / s.steps, s.err_most, ring_delay());
+  memset(&s, 0, sizeof s); s.since = now;
+}
+
+/* ---- the painter ---- */
+static DWORD paint_thread(void *unused)
+{
+  u32 dead = 0;                                        /* the stream that it could not go on with */
+  (void)unused;
+  touch_stack(32);
+  for (;;) {
+    WaitForSingleObject(paint_now, 250);
+    for (;;) {
+      const ring_picture *r = 0;
+      lock_in(&lk);
+      int mine = split, run = on, x = crop.x, y = crop.y, w = crop.w, h = crop.h;
+      u32 now = stream;
+      painting = mine;
+      lock_out(&lk);
+      if (!mine) break;
+      if (!run) shut_display();
+      else if (now != dead && (r = ring_take(now))) {
+        const char *why = put(&r->pic, x, y, w, h);
+        if (!why) count(r->number, r->at, r->ts, now, r->passed);
+        ring_done();
+        if (why) { dead = now; shut_display(); trouble_of = now; __sync_synchronize(); trouble = why; SetEvent(work); }
+      }
+      lock_in(&lk); painting = 0; lock_out(&lk);
+      if (!r) break;
+    }
+  }
+  return 0;
+}
+static void choose(const cluster_picture *p)           /* at the first picture, with nothing of the display open */
+{
+  chosen = 1; way = ihu30() && old_unit() && g_set.map_smooth ? WAY_SMOOTH : WAY_PLAIN; trouble = 0;
+  if (way == WAY_SMOOTH) {
+    if (!paint_now && (paint_now = CreateEventW(0, 0, 0, 0)) && !thread_start("driver display's painter", paint_thread, 0, 256 * 1024, 252)) { CloseHandle(paint_now); paint_now = 0; }
+    if (!paint_now || !ring_open(p->w, p->h)) { LOGE("[cluster] no %s for a smoother map: one thread decodes and paints", paint_now ? "memory" : "thread"); way = WAY_ONE; }
+  }
+  plane_way(way);
+  if (way) LOG("[cluster] smoother map: %s", name[way]);
+  if (way == WAY_SMOOTH) { lock_in(&lk); split = 1; lock_out(&lk); }
 }
 
 static void give_up(u32 of, const char *why)           /* for this session; the next one tries again */
@@ -141,8 +243,8 @@ static void broken_off(void)                           /* on from the next whole
 
 static DWORD cluster_thread(void *unused)
 {
-  static struct { u32 since, came, shown, late, decode, decode_most, draw, draw_most, gap, gaps; } sum;
-  u32 last = 0, asked_at = 0, fed = 0, bad = 0, passed = 0, drew = 0, shown_at = 0;
+  static struct { u32 since, came, shown, late, decode, decode_most, worked, kept, draw, draw_most, gap, gaps; } sum;
+  u32 last = 0, asked_at = 0, fed = 0, bad = 0, passed = 0, skipped = 0, drew = 0, shown_at = 0;
   int skip = 1, asked = 0;
   (void)unused;
   touch_stack(32);
@@ -153,12 +255,14 @@ static DWORD cluster_thread(void *unused)
       lock_in(&lk);
       u32 i = slot_out % SLOTS, now = stream, pay = owed, gone = lost;
       int have = slot_in != slot_out, run = on, ask = asking, x = crop.x, y = crop.y, w = crop.w, h = crop.h;
-      owed = 0;
+      owed = 0; at_it = have && run;
       lock_out(&lk);
-      if (now != last) { last = now; skip = 1; asked = 0; fed = bad = passed = drew = shown_at = 0; memset(&sum, 0, sizeof sum); sum.since = GetTickCount(); }
+      if (now != last) { last = now; skip = 1; asked = 0; fed = bad = passed = skipped = drew = shown_at = 0; memset(&sum, 0, sizeof sum); sum.since = GetTickCount(); }
       if (!run) shut();
       else {
         if (pay) session_map_done((int)pay);
+        const char *why = trouble;
+        if (why) { trouble = 0; if (trouble_of == now) { give_up(now, why); continue; } }
         if (ask && (!asked || GetTickCount() - asked_at >= 2000)) { asked = 1; asked_at = GetTickCount(); LOG("[cluster] the phone is asked for a whole picture, %u parts were lost so far", gone); session_map_again(); }
       }
       if (!have) break;
@@ -168,21 +272,38 @@ static DWORD cluster_thread(void *unused)
       if (run && slot[i].stream == now) {
         const char *why = 0;
         if (!skip) {
-          u32 t = GetTickCount();
+          u32 t = GetTickCount(), worked = worked_ms();
           int r = decoding || (decoding = clusterdec_open()) ? clusterdec_push(slot[i].p, slot[i].n, &pic) : 0;
           if (!decoding) why = "its decoder cannot be opened";
           else if (r < 0) { skip = 1; broken_off(); if (++bad > 5) why = "its decoder does not get on with the stream"; else LOGE("[cluster] the decoder needs a whole picture"); }
           else if (r) {
             bad = fed = 0;
             u32 drawn = GetTickCount();
+            worked = worked_ms() - worked; if (worked < 10000) sum.worked += worked;
+            if (!chosen) choose(&pic);
             int late = drawn - slot[i].at > LATE_MS && drew > drawn - t;     /* and it is the drawing that takes the time */
             sum.came++; sum.decode += drawn - t; if (drawn - t > sum.decode_most) sum.decode_most = drawn - t;
+            u32 number = slot[i].number, at_ = slot[i].at, ts_ = slot[i].ts;
             lock_in(&lk); int newer = ++slot_out != slot_in && slot[slot_out % SLOTS].stream == now; lock_out(&lk);
             done = 1;
             session_map_done(1);
-            if (newer && late && showing && passed < LATE_MOST) { passed++; sum.late++; continue; }
+            if (split) {                               /* the picture is ours until the next one is decoded */
+              u32 copied = GetTickCount();
+              if (!ring_put(&pic, now, number, at_, ts_)) why = "a picture that cannot be kept";
+              sum.kept += GetTickCount() - copied;
+              SetEvent(paint_now);
+              if (GetTickCount() - sum.since >= 5000) {
+                LOGD("[cluster] last %u ms: %u pictures came; decoding %u ms on average, %u of them at work, %u at most; copying %u.%u; %u parts were lost so far", GetTickCount() - sum.since, sum.came, sum.decode / sum.came, sum.worked / sum.came, sum.decode_most, sum.kept / sum.came, sum.kept * 10 / sum.came % 10, gone);
+                memset(&sum, 0, sizeof sum); sum.since = GetTickCount();
+              }
+              if (why) give_up(now, why);
+              continue;
+            }
+            if (newer && late && showing && passed < LATE_MOST) { passed++; skipped++; sum.late++; continue; }
             passed = 0;
             why = put(&pic, x, y, w, h);
+            if (!why) count(number, at_, ts_, now, (int)skipped);
+            skipped = 0;
             drawn = GetTickCount() - drawn;
             drew = drawn;
             u32 at = GetTickCount(), gap = shown_at ? at - shown_at : 0;      /* how even it is: 33 ms at 30 a second */
@@ -191,8 +312,8 @@ static DWORD cluster_thread(void *unused)
             sum.shown++; sum.draw += drawn; if (drawn > sum.draw_most) sum.draw_most = drawn;
           } else if (++fed > 90) why = "nothing comes out of its decoder";
           if (sum.shown && GetTickCount() - sum.since >= 5000) {
-            LOGD("[cluster] last %u ms: %u pictures came, %u shown, %u passed over; decoding %u ms on average, %u at most; drawing %u, %u; between two shown %u ms at most, %u times over 50; %u parts were lost so far",
-                 GetTickCount() - sum.since, sum.came, sum.shown, sum.late, sum.decode / sum.came, sum.decode_most, sum.draw / sum.shown, sum.draw_most, sum.gap, sum.gaps, gone);
+            LOGD("[cluster] last %u ms: %u pictures came, %u shown, %u passed over; decoding %u ms on average, %u of them at work, %u at most; drawing %u, %u; between two shown %u ms at most, %u times over 50; %u parts were lost so far",
+                 GetTickCount() - sum.since, sum.came, sum.shown, sum.late, sum.decode / sum.came, sum.worked / sum.came, sum.decode_most, sum.draw / sum.shown, sum.draw_most, sum.gap, sum.gaps, gone);
             memset(&sum, 0, sizeof sum); sum.since = GetTickCount();
           }
         }
@@ -214,6 +335,7 @@ void cluster_start(int width, int height, int x, int y, int w, int h)
   }
   lock_in(&lk);
   crop.x = x; crop.y = y; crop.w = w; crop.h = h;
+  memset(&arrive, 0, sizeof arrive);
   stream++; on = blind = 1; asking = 0; owed = lost = config_n = 0;
   lock_out(&lk);
   LOG("[cluster] a map of %dx%d comes, of which %dx%d from %d,%d is shown", width, height, w, h, x, y);
@@ -224,11 +346,12 @@ void cluster_stop(void)
   if (!work) return;
   lock_in(&lk); on = 0; lock_out(&lk);
   SetEvent(work);
+  if (paint_now) SetEvent(paint_now);
 }
 
 void cluster_end(int ms)                               /* the app leaves: waits until the thread has closed, but never longer */
 {
   cluster_stop();
-  while (work && (decoding || showing || tried) && ms > 0) { Sleep(20); ms -= 20; }
-  if (work && (decoding || showing || tried)) LOGE("[cluster] the driver display does not answer: left as it is");
+  while (work && (at_it || decoding || showing || tried || painting) && ms > 0) { Sleep(20); ms -= 20; }
+  if (work && (at_it || decoding || showing || tried || painting)) LOGE("[cluster] the driver display does not answer: left as it is");
 }

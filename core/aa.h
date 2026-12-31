@@ -45,7 +45,7 @@ typedef struct {
   void (*wake)(void *ctx);                             /* aa_next_out has something */
   u32 (*ms)(void *ctx);
   void (*cover)(void *ctx, const u8 *p, u32 n);        /* the song's picture as a file, PNG or JPEG; n 0: it has none. After AA_EV_SONG. */
-  void (*map)(void *ctx, const u8 *p, u32 n, int config);               /* as video, of the small map; aa_map_done follows */
+  void (*map)(void *ctx, const u8 *p, u32 n, u32 ts, int config);       /* as video, of the small map; aa_map_done follows */
   void (*turn_picture)(void *ctx, const u8 *p, u32 n);  /* with turn_pictures: the navigation app's own picture of the next turn, a PNG as a rule; n 0: this turn came without one. Before AA_EV_TURN */
   void (*aac)(void *ctx, const u8 *p, u32 n);          /* the music, in place of `audio`, when the phone has chosen to send it as AAC: a piece of a stream of ADTS frames */
 } aa_host;

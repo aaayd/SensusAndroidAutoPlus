@@ -25,7 +25,7 @@ Item {
             Item {
                 x: 4 + index * frame.part; y: 4; width: frame.part; height: 56
                 Rectangle { anchors.fill: parent; radius: 28; color: plane.overTonal; opacity: area.pressed ? 0.12 : 0 }
-                Text { anchors.centerIn: parent; text: me.texts[index]; color: index === me.at ? plane.overChosen : plane.soft; font.pixelSize: 24 }
+                Text { anchors.centerIn: parent; text: me.texts[index] || ""; color: index === me.at ? plane.overChosen : plane.soft; font.pixelSize: 24 }
                 MouseArea { id: area; anchors.fill: parent; anchors.topMargin: -12; anchors.bottomMargin: -12; onClicked: me.picked(me.values[index]) }
             }
         }

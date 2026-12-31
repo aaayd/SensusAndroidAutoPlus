@@ -238,9 +238,9 @@ static void car_says(void)
 
   for (int i = 0; i < 3; i++) {                          /* a word that means something else than we believe */
     graph30_car_says(0); t = GetTickCount();
-    if (!i) check("0, and the display never changes: away for now", stays_away(3000));
+    if (!i) check("0, and the display never changes: away for now, twice as long as a camera has ever taken", stays_away(1600));
     for (int k = 0; k < 900 && graph30_state() != G30_PICTURE; k++) { picture(1); Sleep(10); }
-    if (!i) check("but never for good: back by itself within seven seconds", graph30_state() == G30_PICTURE && GetTickCount() - t < 7000);
+    if (!i) check("but never for good: back by itself within three seconds and a half", graph30_state() == G30_PICTURE && GetTickCount() - t < 3500);
   }
   graph30_car_says(0); check("three times in vain: the word is followed all the same", the_mode == 2 && strstr(said, "3 times in a row"));
   the_mode = 6; check("the display's mode still is", until_state(G30_READY, 1000) && the_mode == 6);
@@ -406,6 +406,14 @@ int main(void)
 
   car_says();
   standing();
+
+  /* 1080 lines: the middle 960 of 1920 columns in the same place, 1088 lines in the decoder */
+  fresh();
+  check("1080: opens", graph30_open(1920, 1080, 480, 960, 748, 856) == 1 && graph30_state() == G30_READY);
+  check("1080: the decoder is promised all of it, the renderer the middle, as high on the screen as with 720", W.in_w == 1920 && W.in_h == 1080 && W.told_w == 960 && graph30_rows() == 840);
+  n = settings_of(1920, 1080); graph30_give(stream, (u32)n); picture(1); graph30_place(10, 56, 748, 856);
+  check("1080: the picture comes up, from column 480 on", until_state(G30_PICTURE, 3000) && W.address == picture_address + 480 && !W.bad_stream);
+  check("1080: closed, all given back", graph30_close() && !refs() && the_mode == 2);
 
   /* 5: a filter that never answers */
   fresh(); W.hang = REN;

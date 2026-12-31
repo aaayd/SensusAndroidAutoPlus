@@ -381,6 +381,7 @@ void video_check(void)
   marker(w);
   if (!ihu_file_exists(w)) return;
   hold = marked = 1;
+  session_720("the last run ended while the decoder was starting");
   LOGE("[video] the last run ended while the decoder was starting: it is left alone until \"Try anyway\" is pressed");
 }
 void video_dare(void) { LOG("[video] the user wants the decoder all the same"); hold = 0; }
@@ -393,11 +394,13 @@ enum { AGAIN = 3, WORKED = 300 };
 static u32 pause;
 static int plane_fails(int *tries, u32 shown)
 {
-  if (shown >= WORKED) *tries = 0;
+  static int large;                                    /* 1080 lines have worked since the start: what fails later has another cause, so all tries are for them */
+  if (shown >= WORKED) { *tries = 0; if (now.h == 1080) large = 1; }
   pause = shown >= WORKED ? 500 : 2000;
   LOGE("[video] the unit's filters: %s", graph30_error());
   if (plane) shut(); else graph30_close();
   mark(0);
+  if (now.h == 1080 && *tries >= (large ? AGAIN : 1) && session_720("the unit's filters do not do it")) { usb_retry(); return -5; }      /* the phone is asked once more, at 720 */
   if ((*tries)++ < AGAIN) { LOG("[video] all of it is let go after %u pictures; try %d in %u ms", shown, *tries, pause); return -4; }
   LOGE("[video] the last try failed as well: no picture until the phone is plugged in again");
   ui_video_bad(3);
