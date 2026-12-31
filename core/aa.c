@@ -784,7 +784,10 @@ static void on_navigation(aa *s, int id, const u8 *p, u32 n)
       else if (r.field == 5) number = (int)r.v; else if (r.field == 6) angle = (int)r.v;
     leave_at(s, what >= 11 && what <= 13, number, angle);
     turn_picture(s, id, p, n, 0, 0);
-    event(s, AA_EV_TURN, old_sign(s, what, side), 1, t);
+    {
+      int mside = (what == 10 && (side == 1 || side == 2)) ? side : 0;
+      event(s, AA_EV_TURN, old_sign(s, what, side), 1 | (mside << 1), t);
+    }
   } else if (id == 0x8005) {
     int m = (int)pb_get(p, n, 1, 0), shown = (int)pb_get(p, n, 3, 0), unit = (int)pb_get(p, n, 4, 0);
     if (shown > 0 && unit > 0 && unit < 8) {               /* as the phone shows it, in its own unit, in thousandths */
@@ -799,7 +802,10 @@ static void on_navigation(aa *s, int id, const u8 *p, u32 n)
     turn_picture(s, id, r.data, r.len, there ? q.data : 0, there ? q.len : 0);
     if (inner(r.data, r.len, 2, &q) && inner(q.data, q.len, 1, &x)) copy_text(t, sizeof t, &x);
     if (!t[0] && inner(r.data, r.len, 4, &q) && inner(q.data, q.len, 1, &x)) copy_text(t, sizeof t, &x);
-    event(s, AA_EV_TURN, new_sign(s, what), 1, t);
+    {
+      int mside = (what == 27) ? 1 : (what == 28) ? 2 : 0;
+      event(s, AA_EV_TURN, new_sign(s, what), 1 | (mside << 1), t);
+    }
     lanes(s, r.data, r.len);
   } else if (id == 0x8007) {
     if (!inner(p, n, 1, &r) || !inner(r.data, r.len, 1, &q)) return;

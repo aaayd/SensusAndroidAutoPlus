@@ -215,6 +215,7 @@ static LONG on_crash(void **info)
   if (!fatal_exception(r)) return 0;
   if (__sync_lock_test_and_set(&in_crash, 1)) return 0;
   plane_crash();                                       /* the driver display first: it may be reading memory of ours */
+  hudq_crash_release();                                /* release DIMManager FunctionDB flip wait if mid-inject */
   if (__sync_fetch_and_add(&count, 1) <= 5 && out != INVALID_HANDLE_VALUE) {
     u32 sp = c[14];
     int words = readable_words(sp);

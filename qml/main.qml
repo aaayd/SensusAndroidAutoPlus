@@ -82,7 +82,7 @@ Item {
         command(12, 3); askAnew();
     }
     function askAnew() { asking = connected ? 2 : 0; }      // the phone is told these things once, at the start
-    function connectAnew() { asking = 0; leaf = 0; command(1, 0); if (pages) command(13, 0); }
+    function connectAnew() { asking = 0; hudPage = false; advanced = false; leaf = 0; command(1, 0); if (pages) command(13, 0); }
     function step(n) { dpiNew = Math.max(60, Math.min(400, dpiNew + n)); }
     property int night0: 0                         // the colours of Android Auto itself, not of these pages
     property int mic: 1
@@ -105,6 +105,16 @@ Item {
     property int mapZoom: 100                       // of the live map, in percent: more is nearer
     property int mapTouch: 0                        // 1: a test, the zoom is two buttons that send a pinch to the phone at once
     property int hudGuidance: 0                     // 1: the next turn on the windscreen's head-up display, in a car that has one
+    property int hudWay: 0                          // 0: DLL helper (hud.c), 1: FunctionDB Queue (hudq.c), 2: Q-Test (parked test)
+    property string hudStatus: ""                   // live status line from Queue HUD (hudq.c)
+    property int hudPreload: 1                      // 1: pre-draw 7 common HUD arrows ahead
+    property int hudDistMode: 0                     // 0: always, 1: <=1 km, 2: <=500 m, 3: never
+    property int hudLanes: 0                        // 1: send TbTPic_LaneInfo on Queue HUD
+    property int hudShortText: 1                    // 1: smart 20-codepoint HUD street compaction
+    property int dimTbtMode: 1                      // 0: show, 1: HUD only, 2: no DIM text
+    property int hudMapMargin: 1                    // 0: off, 1: static bottom inset while Queue HUD is enabled
+    property int hudMapBottom: 136                  // 72..224 px inset above bottom bar
+    property bool hudPage: false                    // dedicated Head-up display options overlay
     property int carPosition: 0                     // 1: the phone is offered the position from the car's own GPS; not on an IHU 3.0
     property int turnPictures: 1                    // 1: a roundabout is shown with the navigation app's own picture
     property int voiceVolume: 175                   // how loud directions and the assistant are beside the music, in percent of how the phone sends them
@@ -130,8 +140,8 @@ Item {
     onStageChanged: { if (stage < 7) got = stage; }
     onConnectedChanged: { if (!connected) { got = 0; if (asking === 2) asking = 0; } }
     onLeafChanged: { asking = 0; sizeKeys.visible = false; }
-    onFullChanged: { asking = 0; sizeKeys.visible = false; if (!full) advanced = false }      // the advanced settings do not stay open over the small view
-    onShowingChanged: { sizeKeys.visible = false; if (showing) { leaf = 0; side = 0; advanced = false; } }
+    onFullChanged: { asking = 0; sizeKeys.visible = false; if (!full) { advanced = false; hudPage = false; } }      // the advanced settings do not stay open over the small view
+    onShowingChanged: { sizeKeys.visible = false; if (showing) { leaf = 0; side = 0; advanced = false; hudPage = false; } }
 
     // ---- the colours, by the role they play: Material Design 3, dark, as SPAppstore ----
     property color back: "#131314"
@@ -385,9 +395,14 @@ Item {
                 Slide { objectName: "transparency"; visible: rows.mapped && plane.turnCard === 0; width: parent.width; height: 80; name: "Transparency"; hint: "Turn card on the map"; now: plane.transparency; onPicked: plane.command(16, value) }
                 Card {
                     objectName: "turnCard"; visible: rows.mapped; width: parent.width; height: 80
-                    Choice { width: parent.width; height: 80; name: "Turn by turn"; values: [0, 1]; texts: ["Ours", "App's"]; now: plane.turnCard; onPicked: plane.command(25, value) }
+                    Choice { width: parent.width; height: 80; name: "Turn by turn"; values: [0, 1, 2]; texts: ["Ours", "App's", "None"]; now: plane.turnCard; onPicked: plane.command(25, value) }
                 }
-                Flip { objectName: "hudGuidance"; width: parent.width; height: 84; name: "Head-up display"; hint: "The next turn, in a car that has one"; now: plane.hudGuidance; onPicked: plane.command(29, value) }
+                Flip {
+                    objectName: "hudGuidance"; width: parent.width; height: 84; name: "Head-up display"
+                    hint: plane.hudGuidance && plane.hudWay > 0 && plane.hudStatus !== "" ? plane.hudStatus : "The next turn, in a car that has one"
+                    now: plane.hudGuidance; onPicked: plane.command(29, value)
+                    Press { objectName: "hudOptions"; visible: plane.hudGuidance === 1; anchors { right: parent.right; rightMargin: 128; verticalCenter: parent.verticalCenter } width: 148; height: 56; label: "Options"; onHit: plane.hudPage = true }
+                }
             }
         }
 
@@ -429,6 +444,7 @@ Item {
 
     // ---- a question over all of it ----
     Item {
+        z: 10
         visible: page.visible && plane.asking > 0
         x: plane.safeX; y: plane.safeY; width: plane.safeWidth; height: plane.safeHeight
         Rectangle { anchors.fill: parent; color: "black"; opacity: 0.6 }
@@ -517,4 +533,48 @@ Item {
 
     // ---- the keys for the live map's size, over all of it ----
     NumberKeys { id: sizeKeys; objectName: "sizeKeys"; x: plane.safeX; y: plane.safeY; width: plane.safeWidth; height: plane.safeHeight; onAccepted: { plane.command(19, w); plane.command(20, h) } }
+
+    // ---- head-up display options, over all of it (reached from Options on the Driver display tab) ----
+    Item {
+        objectName: "hudPage"
+        visible: page.visible && plane.hudPage
+        x: plane.safeX; y: plane.safeY; width: plane.safeWidth; height: plane.safeHeight
+        Rectangle { anchors.fill: parent; color: plane.back }
+        MouseArea { anchors.fill: parent }     // nothing leaks through to the page behind
+        Column {
+            objectName: "hudRows"
+            x: 24; y: 16; width: parent.width - 48; spacing: 10
+            Item {
+                width: parent.width; height: 60
+                Press { width: 120; height: 60; label: "Back"; onHit: plane.hudPage = false }
+                Text { anchors { left: parent.left; leftMargin: 140; verticalCenter: parent.verticalCenter } text: "Head-up display"; color: plane.ink; font.pixelSize: 36 }
+            }
+            Text {
+                width: parent.width; elide: Text.ElideRight; color: plane.soft; font.pixelSize: 21
+                text: plane.hudWay === 0 ? "Helper: loads AAProdigyHud.dll inside DIMManager"
+                    : plane.hudStatus !== "" ? plane.hudStatus
+                    : plane.hudWay === 1 ? "Queue: live Android Auto over DIMManager FunctionDB" : "Q-Test: parked RIGHT/LEFT arrow test"
+            }
+            Card {
+                objectName: "hudWay"; width: parent.width; height: 76
+                Choice { width: parent.width; height: 76; name: "Method"; values: [0, 1, 2]; texts: ["Helper", "Queue", "Q-Test"]; now: plane.hudWay; onPicked: plane.command(32, value) }
+            }
+            Card {
+                objectName: "hudDistMode"; visible: plane.hudWay > 0; width: parent.width; height: 76
+                Choice { width: parent.width; height: 76; name: "HUD turns"; values: [0, 1, 2, 3]; texts: ["Always", "1 km", "500 m", "Never"]; now: plane.hudDistMode; onPicked: plane.command(34, value) }
+            }
+            Card {
+                objectName: "dimTbtMode"; visible: plane.hudWay > 0; width: parent.width; height: 76
+                Choice { width: parent.width; height: 76; name: "Sensus DIM nav"; values: [1, 2, 0]; texts: ["HUD only", "No text", "Show"]; now: plane.dimTbtMode; onPicked: plane.command(37, value) }
+            }
+            Flip { objectName: "hudPreload"; visible: plane.hudWay > 0; width: parent.width; height: 78; name: "Pre-draw arrows"; hint: "Keep 7 common arrows ready for instant turns"; now: plane.hudPreload; onPicked: plane.command(33, value) }
+            Flip { objectName: "hudShortText"; visible: plane.hudWay > 0; width: parent.width; height: 78; name: "Compact text"; hint: "Shorten long street names to fit the HUD"; now: plane.hudShortText; onPicked: plane.command(36, value) }
+            Flip { objectName: "hudLanes"; visible: plane.hudWay > 0; width: parent.width; height: 78; name: "DIM lane guidance"; hint: "Send lane arrows (with Sensus DIM nav: Show)"; now: plane.hudLanes; onPicked: plane.command(35, value) }
+            Card {
+                objectName: "hudMapMargin"; visible: plane.hudWay > 0 && rows.mapped; width: parent.width; height: 76
+                Choice { width: parent.width; height: 76; name: "HUD map margin"; values: [1, 0]; texts: ["Static", "Off"]; now: plane.hudMapMargin; onPicked: { if (value !== now) { plane.command(38, value); plane.askAnew(); } } }
+            }
+            Slide { objectName: "hudMapBottom"; visible: plane.hudWay > 0 && rows.mapped && plane.hudMapMargin === 1; width: parent.width; height: 84; name: "HUD bottom margin"; hint: "Inset above bar"; now: plane.hudMapBottom; lo: 72; hi: 224; by: 8; unit: " px"; onPicked: { plane.command(39, value); plane.askAnew(); } }
+        }
+    }
 }

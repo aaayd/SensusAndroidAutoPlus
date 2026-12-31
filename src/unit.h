@@ -54,8 +54,7 @@ typedef struct {
   int dpi;                                             /* what the phone is told, whatever the picture is; 0: as size says */
   int from_car_start;                                  /* the service that keeps the car's own Android Auto from the phone while the app is closed. 0: on an IHU 3.0 only, 1: on, 2: off */
   int decoder_30;                                      /* an IHU 3.0. 0: the unit's own filters and video plane (graph30.c), 1: vdp.c, a test */
-  int map_card;                                        /* 1: the phone draws the next turn into its live map itself, as a large card: the navigation app's own, which knows
-                                                          a roundabout's exit where the message for our card does not (Waze). On the Advanced screen as "Turn by turn" */
+  int map_card;                                        /* 0: our card, 1: app's card, 2: none (hide both, e.g. with Sensus DIM nav / HUD). On the Driver display screen as "Turn by turn" */
   int wifi_aac;                                        /* 1: over Wi-Fi the music is asked for as AAC, which is much smaller; switched off by itself with a phone that sends none that can be used */
   int card_transparency;                               /* of the card with the next turn on the live map (strip.c), in percent: 0 hides the map behind it, 100 leaves only what is written */
   int live_dpi;                                        /* how large things are on the live map, and so how much road is on it: "Map zoom" on the settings page, where 140, seen in a car, is 100% */
@@ -80,6 +79,15 @@ typedef struct {
   int hud_guidance;                                    /* 1: the next turn on the head-up display and in the driver display's own place for it (hud.c), in a car that has a head-up display. Off as it comes */
   int car_position;                                    /* 1: the phone is offered the position from the car's own GPS (an IHU 3.2). 0, as it comes: the phone uses its own */
   int live_touch;                                      /* 1: a test. The phone is told that the driver display takes fingers, and Map zoom on the settings page sends a pinch. settings.txt only */
+  int hud_way;                                         /* 0: DLL helper (hud.c, default), 1: FunctionDB Queue (hudq.c), 2: Q-Test (parked test, never persists) */
+  int hud_preload;                                     /* 1: pre-draw 7 common HUD arrows ahead (default), 0: draw on demand */
+  int hud_dist_mode;                                   /* Queue HUD turn visibility: 0 Always (default), 1 <=1 km, 2 <=500 m, 3 Never */
+  int hud_lanes;                                       /* 1: send TbTPic_LaneInfo on Queue HUD (default 0; IHU 3.0 HUD has no lane bar) */
+  int hud_short_text;                                  /* 1: smart 20-codepoint HUD street compaction (default 1) */
+  int hud_switch_ms;                                   /* ms to wait after DimTbTCreatePicture before switching (1000..4000, default 2400) */
+  int dim_tbt_mode;                                    /* Queue Sensus DIM nav card: 0 show, 1 HUD only (default), 2 no DIM text */
+  int hud_map_margin;                                  /* 0: off, 1: static live-map bottom inset when Queue HUD is enabled (default) */
+  int hud_map_bottom;                                  /* live-map bottom inset (px of 480) while Queue HUD is enabled: 0 off, 72..240 (default 136) */
 } settings;
 extern settings g_set;
 void settings_load(void);
@@ -156,7 +164,7 @@ void session_screen(int ours);                         /* the picture can be see
 void session_part(int part);                           /* how much of its height, from the top, in 1/10000: the small view is wide, and the phone is asked to fit into it */
 
 enum { ID_GOOD = 1, ID_UNUSABLE, ID_MISSING };         /* 0: not looked yet */
-typedef struct { int stage, video_bad, connected, projecting, stock_app, identity, sign, guiding, playing, exit, exit_angle;      /* exit: of the roundabout, 0: none. exit_angle: the angle its exit is drawn at, 1..360, the phone's; 0: it gave none, and then no exit is named or drawn */
+typedef struct { int stage, video_bad, connected, projecting, stock_app, identity, sign, guiding, playing, exit, exit_angle, merge_side;      /* exit: of the roundabout, 0: none. exit_angle: the angle its exit is drawn at, 1..360, the phone's; 0: it gave none, and then no exit is named or drawn */
                  char head[80], detail[260], turn[170], distance[60], title[170], artist[170], album[170], phone[120], lanes[64]; } ui_state;
 void session_ui(ui_state *u);
 void ui_far(char *to, int cap, const ui_state *u);     /* how far, and the exit of a roundabout: "350 m, exit 2" */
@@ -218,6 +226,7 @@ int  car_known(void);                                  /* 1: day or night and th
 void car_processes(int all);                           /* writes to the log what runs, and looks for the car's own Android Auto */
 extern volatile int car_stock_app;
 u32 car_process_id(const char *name);                  /* 0: it does not run, or more than once */
+int car_module_range(const char *name, BYTE **base, u32 *bytes);
 void *qvi(const char *name);                           /* a function of QtVictoriaIF.dll */
 
 /* ---- dim.c: the driver display ---- */
@@ -271,6 +280,13 @@ void hud_check(void);                                  /* at the start, as guide
 void hud_dare(void);
 void hud_start(void);                                  /* if the setting asks for it; once */
 void hud_end(void);
+/* ---- hudq.c: zero-DLL FunctionDB Queue head-up display ---- */
+void hudq_check(void);
+void hudq_dare(void);
+void hudq_start(void);
+void hudq_end(void);
+void hudq_status(char *to, int cap);
+void hudq_crash_release(void);
 
 /* ---- wheel.c: the voice button on the steering wheel ---- */
 void wheel_start(void);

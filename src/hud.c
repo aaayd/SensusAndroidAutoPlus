@@ -118,7 +118,7 @@ static void turn_of(hud_turn *t, const ui_state *u)
   static u32 number;
   static char s[400];
   memset(t, 0, sizeof *t);
-  t->active = g_set.hud_guidance && !closing && u->stage == AA_RUNNING && u->guiding;
+  t->active = g_set.hud_guidance && g_set.hud_way == 0 && !closing && u->stage == AA_RUNNING && u->guiding;
   if (!t->active) return;
   t->arrow = hud_sign(t, u->sign, u->exit_angle);
   if (!t->arrow) t->symbol = t->direction = t->keep_left = t->link = t->plot = t->route = 0;
@@ -242,7 +242,7 @@ static DWORD hud_thread(void *unused)
   for (u32 i = 0; ; i++, Sleep(200)) {
     session_ui(&u);
     if (!loaded) {
-      if (!g_set.hud_guidance || u.stage != AA_RUNNING || !u.guiding || i % 10) continue;
+      if (!g_set.hud_guidance || g_set.hud_way != 0 || u.stage != AA_RUNNING || !u.guiding || i % 10) continue;
       int k = fitted();
       if (k != kind) { kind = k; LOG("[hud] the car says head-up display %d%s", k, k == 2 || k == 4 || k == 5 ? "" : ": it has none, and nothing is touched"); }
       if (k != 2 && k != 4 && k != 5) continue;
@@ -270,7 +270,7 @@ static DWORD hud_thread(void *unused)
 void hud_start(void)                                   /* only if the setting asks for it */
 {
   int none = 0;
-  if (!g_set.hud_guidance || hold) return;
+  if (!g_set.hud_guidance || g_set.hud_way != 0 || hold) return;
   if (!__atomic_compare_exchange_n(&state, &none, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
   if (!thread_start("head-up display", hud_thread, 0, 0, 252)) __atomic_store_n(&state, 0, __ATOMIC_RELEASE);
 }

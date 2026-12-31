@@ -39,6 +39,22 @@ typedef struct { DWORD size, module, process, global_usage, process_usage; BYTE 
 static HANDLE (*snapshot)(DWORD, DWORD);
 static BOOL (*snapshot_close)(HANDLE), (*first)(HANDLE, void *), (*next)(HANDLE, void *), (*mod_first)(HANDLE, void *), (*mod_next)(HANDLE, void *);
 
+static void toolhelp_ready(void)
+{
+  static volatile int th_state, th_at_it;
+  if (__atomic_load_n(&th_state, __ATOMIC_ACQUIRE)) return;
+  while (__atomic_exchange_n(&th_at_it, 1, __ATOMIC_ACQUIRE)) Sleep(1);
+  if (!__atomic_load_n(&th_state, __ATOMIC_ACQUIRE)) {
+    HANDLE th = dll_load("toolhelp.dll");
+    snapshot_close = dll_function(th, "CloseToolhelp32Snapshot");
+    first = dll_function(th, "Process32First"); next = dll_function(th, "Process32Next");
+    mod_first = dll_function(th, "Module32First"); mod_next = dll_function(th, "Module32Next");
+    __atomic_store_n(&snapshot, dll_function(th, "CreateToolhelp32Snapshot"), __ATOMIC_RELEASE);
+    __atomic_store_n(&th_state, 1, __ATOMIC_RELEASE);
+  }
+  __atomic_store_n(&th_at_it, 0, __ATOMIC_RELEASE);
+}
+
 static int alike(const wchar_t *a, const char *b)
 {
   for (; *a && *b; a++, b++) if ((*a | 32) != (*b | 32)) return 0;
@@ -49,6 +65,7 @@ void car_processes(int all)
 {
   process_entry p;
   int found = 0;
+  toolhelp_ready();
   HANDLE (*snap)(DWORD, DWORD) = __atomic_load_n(&snapshot, __ATOMIC_ACQUIRE);
   if (!snap || !first || !next) return;
   HANDLE h = snap(2 | 0x40000000, 0);
@@ -68,6 +85,7 @@ u32 car_process_id(const char *name)
 {
   process_entry p;
   u32 id = 0, many = 0;
+  toolhelp_ready();
   HANDLE (*snap)(DWORD, DWORD) = __atomic_load_n(&snapshot, __ATOMIC_ACQUIRE);
   if (!snap || !first || !next) return 0;
   HANDLE h = snap(2 | 0x40000000, 0);
@@ -76,6 +94,31 @@ u32 car_process_id(const char *name)
   if (first(h, &p)) do { if (alike(p.exe, name)) { id = p.id; many++; } p.size = sizeof p; } while (next(h, &p));
   if (snapshot_close) snapshot_close(h); else CloseHandle(h);
   return many == 1 ? id : 0;
+}
+
+int car_module_range(const char *name, BYTE **base, u32 *bytes)
+{
+  static module_entry m;
+  int found = 0;
+  if (!name || !base || !bytes) return 0;
+  *base = 0; *bytes = 0;
+  toolhelp_ready();
+  HANDLE (*snap)(DWORD, DWORD) = __atomic_load_n(&snapshot, __ATOMIC_ACQUIRE);
+  if (!snap || !mod_first || !mod_next) return 0;
+  HANDLE h = snap(8, 0);
+  if (h == INVALID_HANDLE_VALUE || !h) return 0;
+  m.size = sizeof m;
+  if (mod_first(h, &m)) do {
+    if (alike(m.name, name)) {
+      *base = m.base;
+      *bytes = m.bytes;
+      found = 1;
+      break;
+    }
+    m.size = sizeof m;
+  } while (mod_next(h, &m));
+  if (snapshot_close) snapshot_close(h); else CloseHandle(h);
+  return found;
 }
 
 static void modules(void)                              /* where our own DLLs lie: a crash gives only an address */

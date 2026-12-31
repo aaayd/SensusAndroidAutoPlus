@@ -194,9 +194,17 @@ public:
     case 17: if (v < 1 || v > 12) return; g_set.unacked = v; break;
     case 19: case 20: if (v < 0 || v > 3840) return; if (what == 19) g_set.live_w = v; else g_set.live_h = v; break;      /* the live map's picture in a size of one's own, as it is typed: used with both there and "Full" chosen */
     case 21: g_set.live_fill = v != 0; break;           /* a picture of a size of its own over all of the plane, or in its own shape. Not on the page: Full fills */
-    case 25: g_set.map_card = v != 0; break;           /* the next turn on the live map: our card, or the one the phone draws into its map itself; at the next connection */
+    case 25: if (v < 0 || v > 2) return; g_set.map_card = v; break;      /* the next turn on the live map: 0 our card, 1 the app's, 2 none; at the next connection */
     case 28: g_set.car_position = v != 0; break;       /* where the car is, from the phone's own GPS or from the car's; at the next connection */
-    case 29: g_set.hud_guidance = v != 0; hud_dare(); hud_start(); break;      /* the head-up display; chosen anew, a try that ended badly is forgotten */
+    case 29: g_set.hud_guidance = v != 0; hud_dare(); hud_start(); hudq_dare(); hudq_start(); break;      /* the head-up display; chosen anew, a try that ended badly is forgotten */
+    case 32: if (v < 0 || v > 2) return; g_set.hud_way = v; hud_dare(); hud_start(); hudq_dare(); hudq_start(); break;      /* 0 Helper (hud.c), 1 Queue (hudq.c), 2 Q-Test */
+    case 33: g_set.hud_preload = v != 0; break;
+    case 34: if (v < 0 || v > 3) return; g_set.hud_dist_mode = v; break;
+    case 35: g_set.hud_lanes = v != 0; break;
+    case 36: g_set.hud_short_text = v != 0; break;
+    case 37: if (v < 0 || v > 2) return; g_set.dim_tbt_mode = v; break;
+    case 38: if (v < 0 || v > 1) return; g_set.hud_map_margin = v; break;
+    case 39: if (v < 0 || v > 240) return; g_set.hud_map_bottom = v; break;
     case 30: if (v < 60 || v > 170) return; g_set.live_dpi = 140 * v / 100; break;      /* the live map's zoom in percent, 84 to 238 dpi: Google Maps goes by the size in dp; at the next connection */
     case 31: session_map_pinch(v > 0); return;         /* the test with live_map_touch */
     case 24: g_set.turn_pictures = v != 0; break;      /* roundabouts with the navigation app's own picture; at the next connection */
@@ -457,6 +465,10 @@ private:
     if (other) show();
     else if (graph30_rows() != plane_rows) plane();
     if (shown != 1 && logs_seen != log_count) { logs_seen = log_count; log_tail(lines, sizeof lines, 14); set("lines", lines); }
+    static char hud_said[120];
+    char hs[120];
+    hudq_status(hs, sizeof hs);
+    if (!same(hs, hud_said)) { set("hudStatus", hs); memcpy(hud_said, hs, sizeof hud_said); }
   }
 
   static int resolution() { return g_set.portrait && g_set.resolution != 480 && !ihu30() ? 1280 : g_set.resolution; }     /* as the page has it, see command 3 */
@@ -467,6 +479,8 @@ private:
     set("resolution", resolution()); set("fps", g_set.fps); set("size", g_set.size); set("dpi", g_set.dpi); set("dpiNormal", session_dpi_normal()); set("oldUnit", ihu30()); set("mapHeld", plane_held() || (old_unit() && clusterout_held())); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display); set("map", g_set.map); set("fullScreen", g_set.full); set("transparency", g_set.card_transparency); set("picturesAhead", g_set.unacked); set("mapArea", g_set.live_area); set("voiceSource", g_set.guidance_source); set("voiceVolume", g_set.voice_volume); set("turnPictures", g_set.turn_pictures); set("carPosition", g_set.car_position); set("hudGuidance", g_set.hud_guidance); set("turnCard", g_set.map_card); set("oldUnit30", old_unit()); set("fixedPicture", video_plane()); set("mapWidth", g_set.live_w); set("mapHeight", g_set.live_h);
     set("version", APP_VERSION);
     set("mapSong", g_set.map_song); set("songAlone", g_set.song_alone); set("mapZoom", (g_set.live_dpi * 100 + 70) / 140); set("mapTouch", g_set.live_touch);
+    set("hudWay", g_set.hud_way); set("hudPreload", g_set.hud_preload); set("hudDistMode", g_set.hud_dist_mode); set("hudLanes", g_set.hud_lanes);
+    set("hudShortText", g_set.hud_short_text); set("dimTbtMode", g_set.dim_tbt_mode); set("hudMapMargin", g_set.hud_map_margin); set("hudMapBottom", g_set.hud_map_bottom);
   }
 
   void watch()

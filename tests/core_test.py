@@ -365,6 +365,8 @@ def main():
     u.events.clear(); p.message(9, 0x8005, pb((1, neg(-7)))); p.message(9, 0x8005, pb((1, neg(-7)), (3, neg(-5000)), (4, 1))); [p.message(9, 0x8007, pb((1, pb((1, pb((1, m))))))) for m in (neg(-3), 999, 12345)]; talk(u, p)
     check("just past a turn it is 0 m, not four million km; and from 1 km on in km", [e[3] for e in ev()] == ["0 m", "0 m", "0 m", "999 m", "12.3 km"], ev())
     u.events.clear(); p.message(9, 0x8003, pb((1, 2))); talk(u, p); check("the end of the way", ev() == [(TURN, 0, 0, "")], ev())
+    u.events.clear(); kind(27); kind(28); kind(29); p.message(9, 0x8004, pb((1, "Ramp"), (2, 1), (3, 10))); p.message(9, 0x8004, pb((1, "Ramp"), (2, 2), (3, 10))); talk(u, p)
+    check("directional merges encode side in b bits 1..2", [(e[1], e[2]) for e in ev() if e[0] == TURN] == [(12, 3), (12, 5), (12, 1), (12, 3), (12, 5)], ev())
     u.events.clear(); p.message(10, 0x8003, pb((1, "Secret Song"), (2, "Secret Band"), (3, "Album"))); p.message(10, 0x8001, pb((1, 2), (2, "App"), (3, 12))); p.message(10, 0x8001, pb((1, 3))); talk(u, p)
     check("the song", ev() == [(SONG, 0, 0, "Secret Song"), (SONG, 1, 0, "Secret Band"), (SONG, 2, 0, "Album"), (PLAYING, 1, 0, ""), (PLAYING, 0, 0, "")], ev())
     art = rnd.randbytes(180000); u.covers.clear(); p.message(10, 0x8003, pb((1, "Secret Song"), (4, art), (6, 200))); p.message(10, 0x8003, pb((1, "Secret Song"))); talk(u, p)
