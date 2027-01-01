@@ -27,7 +27,7 @@ QML = {f: open(os.path.join(HERE, "qml", f), encoding="utf-8").read() for f in s
 text = re.sub(r"//.*", "", "\n".join(QML.values()))
 own = {f[:-4] for f in QML}
 used = set(re.findall(r"(?:^|[;{(\s])([A-Z]\w+)(?: on \w+)? \{", text))
-check("only elements of Qt Quick 2.0: %s" % sorted(used), used <= {"Item", "Rectangle", "Text", "Image", "Column", "Row", "Repeater", "MouseArea", "MultiPointTouchArea", "SequentialAnimation", "NumberAnimation", "Behavior"} | own, used)
+check("only elements of Qt Quick 2.0: %s" % sorted(used), used <= {"Item", "Rectangle", "Text", "Image", "Column", "Row", "Repeater", "MouseArea", "MultiPointTouchArea", "SequentialAnimation", "NumberAnimation", "Timer", "Behavior"} | own, used)
 check("one import, version 2.0", set(re.findall(r"^import .*", text, re.M)) == {"import QtQuick 2.0"})
 LACKING = re.compile(r"\bdrag\s*[.{]|\bDrag\b|\bDropArea\b|import QtQuick 2\.[1-9]|import Qt(?!Quick 2\.0)|\bCanvas\b|\bmipmap\b"
                      r"|\b(left|right|top|bottom)?[pP]adding:|=>|`|\blet\s+\w+\s*=|\bconst\s+\w"
@@ -40,7 +40,7 @@ cpp = open(os.path.join(HERE, "src", "shell.cpp"), encoding="utf-8").read()
 set_by_program = set(re.findall(r'\bset\("(\w+)"', cpp))
 declared = set(re.findall(r"^    property \w+ (\w+)", QML["main.qml"], re.M))
 check("the page has every property the program sets", set_by_program <= declared, set_by_program - declared)
-pics = set(re.findall(r'"icons/([\w-]+\.png)"', text)) | {n + ".png" for n in ("home", "settings", "log", "previous", "next", "play", "pause", "full")} | {"sign%d.png" % i for i in range(1, 17)}
+pics = set(re.findall(r'"icons/([\w-]+\.png)"', text)) | {n + ".png" for n in ("home", "settings", "log", "previous", "next", "play", "pause", "full")} | {"sign%d.png" % i for i in range(1, 17)} | {"car.png"}
 check("every picture is there", pics <= set(os.listdir(os.path.join(HERE, "qml", "icons"))), pics - set(os.listdir(os.path.join(HERE, "qml", "icons"))))
 
 app = QGuiApplication([])
@@ -182,6 +182,7 @@ check("Wi-Fi's switch is hidden", find("Wi-Fi") is None); put(wireless=0); find(
 commands.clear(); flip("wifi"); put(wireless=1); check("and brings it back", commands == [(8, 1)] and find("Wi-Fi") is None, commands)
 check("the microphone's switch is hidden", find("Microphone") is None); put(mic=0); shot("2-settings-microphone")
 rows = root.findChild(QObject, "settings"); low = rows.mapToScene(QPointF(0, rows.height())).y(); check("but it is there for who had it off, and all fits", find("Microphone") is not None and low <= 56 + 856 - 100, low)
+commands.clear(); flip("carHome"); put(carHome=1); flip("carHome"); check("the small view's clock and car: on and off again", commands == [(60, 1), (60, 0)], commands); put(carHome=0)
 commands.clear(); flip("microphone"); put(mic=1); check("and brings it back", commands == [(7, 1)] and find("Microphone") is None, commands)
 side(1); check("what the maps need is said in full", "application to Map" in hint("maps"), hint("maps"))
 flip_maps = lambda: flip("maps")
@@ -368,6 +369,18 @@ for _c in "01AAAAAAAAAA": tap(*find(_c, _a))
 commands.clear(); tap(*find("Save", _a)); check("an address of many cannot be saved", _a.isVisible() and not commands); tap(*find("Cancel", _a)); put(leaf=0)
 put(byItself=0, **SMALL)
 put(identity=3); shot("9-home-no-certificate")
+home = root.findChild(QObject, "homeCar"); was = [root.property(n) for n in ("identity", "stage", "connected", "head", "projecting", "carAudio")]
+put(identity=1, stage=0, connected=0, projecting=0, head="Connect your phone"); shot("9-home-as-it-was"); check("without the setting the small view is as it was", not home.isVisible())
+_d = root.property("detail"); put(carHome=1, detail="Plug it in with a USB cable and unlock it."); shot("9-home-car"); check("with it: the clock, the car and what to do", home.isVisible() and find("Connect your phone") and root.findChild(QObject, "drawnCar").isVisible() and re.match(r"\d\d:\d\d$", root.findChild(QObject, "homeClock").property("text")))
+full.clear(); tap(*find("Connect your phone")); check("a tap opens the page", len(full) == 1)
+put(carAudio=2); shot("9-home-car-audio"); _k = root.findChild(QObject, "homeAudio"); commands.clear(); _c = _k.mapToScene(QPointF(_k.width() / 2, _k.height() / 2)); tap(int(_c.x()), int(_c.y())); check("whose sound plays can be changed there", commands == [(36, 1)], commands); put(carAudio=0)
+commands.clear(); _k = root.findChild(QObject, "homeGear"); _c = _k.mapToScene(QPointF(_k.width() / 2, _k.height() / 2)); tap(int(_c.x()), int(_c.y())); check("its gear opens the settings", root.property("leaf") == 1 and (13, 1) in commands, commands); put(leaf=0, pages=0)
+put(stage=8, head="It did not work", detail="The cable"); shot("9-home-car-failed"); check("what went wrong is said", find("It did not work: The cable") is not None)
+put(stage=2, connected=1, head="Greeting the phone", detail="Look at the phone: it may ask for permission."); check("and what to do on the phone", find("Greeting the phone: Look at the phone: it may ask for permission.") is not None)
+put(stage=0, connected=0, head="Phone found", detail="The car's own Android Auto has it. Unplug the phone and plug it in again."); shot("9-home-car-told"); _s = root.findChild(QObject, "homeState"); check("a long one is there whole", not _s.property("truncated") and _s.property("lineCount") > 1)
+put(stage=8); put(identity=3); check("what is missing is said as before", not home.isVisible())
+put(identity=1, stage=6); check("connected: as before", not home.isVisible())
+put(carHome=0, detail=_d, **dict(zip(("identity", "stage", "connected", "head", "projecting", "carAudio"), was)))
 rescue = QQuickView(); rescue.setResizeMode(QQuickView.SizeRootObjectToView); rescue.resize(768, 1024)
 rescue.setSource(QUrl.fromLocalFile(os.path.join(HERE, "qml", "Rescue.qml")))
 r = rescue.rootObject()

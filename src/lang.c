@@ -86,6 +86,9 @@ static void told_by_unit(char id[16])
   id[k] = 0;
 }
 
+static char name_of[16];
+const char *lang_name(void) { return name_of; }
+
 void lang_load(void)
 {
   char id[16] = "";
@@ -100,6 +103,7 @@ void lang_load(void)
     for (k = 0; id[k] && id[k] != '-'; k++) { }
     if (id[k]) { id[k] = 0; there = load(id); }
   }
+  if (there) memcpy(name_of, id, sizeof name_of);
   LOG("[lang] %s, by %s: %s, %d texts", id[0] ? id : "not known", by, there ? "there" : "English", pairs);
 }
 

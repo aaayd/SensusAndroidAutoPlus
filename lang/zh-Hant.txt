@@ -201,6 +201,8 @@ The phone is not connected to the car's Bluetooth: calls will not go through the
 Don't show again = 不再顯示
 OK = 確定
 Call warning = 通話警告
+Clock and car = 時鐘與車輛
+Small view = 小視窗
 On = 開
 AA = AA
 How to connect = 如何連線

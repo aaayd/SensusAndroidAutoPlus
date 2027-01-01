@@ -91,6 +91,8 @@ typedef struct {
                                                           point instead of being made smaller. Off as it comes: tried in one car, a V60 of 2020 with an IHU 3.2 */
   int plain_protocol;                                  /* 1: version 1.x is said to the phone unless our turn card needs 4.3, as from 3.5.0 to 3.8.22: the phone then has no button for leaving Android Auto on its bar. settings.txt only */
   int calls_quiet;                                     /* 1: no warning that the phone is not in the car's Bluetooth: "do not show again" was chosen, or the setting */
+  int car_home;                                        /* 1: until the phone's picture comes the small view has the clock and a picture of the car, the user's own from a stick or the drawn one. As it comes */
+  int car_file;                                        /* 1 or 2: data\car1.png or car2.png is the user's own picture of the car, 0: there is none. Written by log.c */
   char language[16];                                   /* "pl": of the app's texts, see lang.c. "": by itself. settings.txt only */
 } settings;
 extern settings g_set;
@@ -101,6 +103,7 @@ int settings_text(const char *text, u32 n);            /* takes over what is in 
 
 /* ---- lang.c ---- */
 void lang_load(void);                                  /* once, after the settings and before there are other threads */
+const char *lang_name(void);                           /* "lt": of the file that is used, "" for English */
 const char *lang_words(void);                          /* all of them, for the pages; asked for once */
 const char *tr(const char *english);                   /* in the user's language; the English itself where there is no translation */
 

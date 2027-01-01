@@ -5022,6 +5022,27 @@ def story_262():
     check("an exit whose number is not in its place stays English", last()[0] == ("Kreis = rund" if there else "Roundabout") + ", exit 2" and props["distance"] == "Exit 2", (last(), props["distance"]))
     if there: check("the log names what was left out, and settings.txt keeps the choice", the_log().count("[lang] left out") == 2 and "[lang] xx, by settings.txt: there, 256 texts" in the_log(), the_log()[-900:]); emit("command(int,int)", 11, 2); check("  after a change of another", "language = xx-Yy" in open(os.path.join(DATA, "settings.txt")).read())
     else: check("the log says that there is none", "[lang] sv, by the unit: English, 0 texts" in the_log())
+def story_272():
+    """the small view with the clock and the car: the user's own picture of it from a stick, and what is no picture"""
+    import zlib
+    def png(w, h, c):
+        part = lambda n, d: struct.pack(">I", len(d)) + n + d + struct.pack(">I", zlib.crc32(n + d))
+        return b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + part(b"IDAT", zlib.compress((b"\0" + bytes(c) * 40) * 20)) + part(b"IEND", b"")
+    def stick(data):
+        d = os.path.join(UNIT, "UH1", "AAProdigy"); os.makedirs(d); open(os.path.join(d, "car.png"), "wb").write(data); advance(7000)
+        shutil.rmtree(os.path.join(UNIT, "UH1")); advance(7000)
+    kept = lambda: {f: open(os.path.join(DATA, f), "rb").read() for f in sorted(os.listdir(DATA)) if f.startswith("car")}
+    start(); place(3); advance(3000); check("as it comes: the clock and the car, and no picture of the user's", props["carHome"] == 1 and props["carPicture"] == 0)
+    emit("command(int,int)", 60, 0); advance(300); check("switched off on the page, and kept", props["carHome"] == 0 and "car_home = 0" in open(os.path.join(DATA, "settings.txt")).read())
+    for what, data in (("a text", b"this is no picture" * 9), ("half a picture", png(40, 20, (1, 2, 3))[:-20]), ("too many points", png(4000, 4000, (1, 2, 3))), ("too many bytes", png(40, 20, (1, 2, 3)) + b"x" * (5 << 20))):
+        stick(data); check(what + " is left alone", not kept() and props["carPicture"] == 0 and props["carHome"] == 0, list(kept()))
+    a, b = png(40, 20, (200, 0, 0)), png(40, 20, (0, 0, 200))
+    stick(a); check("a picture is taken over, and shown", kept() == {"car1.png": a} and props["carPicture"] == 1 and props["carHome"] == 1, (list(kept()), props["carPicture"]))
+    stick(a); check("the same one is not written again", kept() == {"car1.png": a} and the_log().count("car.png taken over") == 1)
+    stick(a + b"behind its end"); check("what is behind the picture's end does not matter", kept() == {"car2.png": a + b"behind its end"} and "car_file = 2" in open(os.path.join(DATA, "settings.txt")).read(), list(kept()))
+    stick(b); check("another one takes its place, under another name", kept() == {"car1.png": b} and props["carPicture"] == 1, (list(kept()), props["carPicture"]))
+    d = os.path.join(UNIT, "UH1", "AAProdigy"); os.makedirs(d); open(os.path.join(d, "settings.txt"), "w").write("car_home = 0\n"); open(os.path.join(d, "car.png"), "wb").write(b); advance(7000)
+    check("switched off by the stick's settings, also with the same picture on it, and kept", props["carHome"] == 0 and "car_home = 0" in open(os.path.join(DATA, "settings.txt")).read())
 
 
 try:
