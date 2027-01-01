@@ -14,9 +14,14 @@ typedef struct { const char *p; u32 n; } text;
 
 static lock lk;
 static u8 *fresh;                                      /* a cover from the phone that has not been written yet */
-static u32 fresh_n;
+enum { COVERS = 3 };
+typedef struct { u32 n, hash; } cover_key;
+typedef struct { cover_key key; u32 number, used, pixels[SONG_ART * SONG_ART]; } thumbnail;
+static thumbnail recent[COVERS], *current;
+static cover_key requested;
+static u32 generation, clock_art;
+static int cleanup, want_art;
 static volatile int news, again;
-static u32 art[SONG_ART * SONG_ART], art_number;       /* the cover as points, for the live map; under the lock. 0: none */
 static char cover[300];                                /* the file of the present cover, "" without one; written by the thread, under the lock */
 
 /* ---- the navigation app's own picture of the next turn: from the phone's thread a copy, written to a file by ours ---- */
@@ -66,22 +71,38 @@ static void take_turn_picture(void)
   ihu_free(b);
 }
 
-/* ---- from the phone's thread: only a copy ---- */
+/* One producer. A repeat can arrive while the worker is still decoding the first copy. */
 void dim_cover(const u8 *p, u32 n)
 {
-  static u32 last_n, last_sum;
-  u32 sum = 0;
-  for (u32 i = 0; i < n; i += 7) sum = sum * 31 + p[i];
-  int other = n != last_n || sum != last_sum;
-  last_n = n; last_sum = sum;
+  cover_key key = { n, 0 };
+  int live = g_set.map_song && g_set.map == MAP_LIVE;
+  for (u32 i = 0; i < n; i++) key.hash = key.hash * 16777619u ^ p[i];
+  lock_in(&lk);
+  if (n && requested.n == n && requested.hash == key.hash && live == want_art) { lock_out(&lk); return; }
+  lock_out(&lk);
   u8 *b = n ? ihu_alloc(n) : 0;
   if (b) memcpy(b, p, n);
   lock_in(&lk);
   u8 *old = fresh;
-  fresh = b; fresh_n = b ? n : 0; news = 1;
-  if (other) art_number = 0;                           /* the map may be drawn before the new one is ready: rather none than the last song's */
+  fresh = b; requested = key; want_art = live; generation++;
+  current = 0;
+  if (!b) { requested.n = 0; cover[0] = 0; }
+  if (b && live) for (int i = 0; i < COVERS; i++) {
+    if (recent[i].key.n == n && recent[i].key.hash == key.hash) {
+      current = &recent[i]; current->used = ++clock_art; break;
+    }
+  }
+  news = 1;
   lock_out(&lk);
   if (old) ihu_free(old);
+}
+void dim_clear(void)
+{
+  dim_cover(0, 0);
+  lock_in(&lk);
+  memset(recent, 0, sizeof recent);
+  cleanup = news = 1;
+  lock_out(&lk);
 }
 void dim_cover_file(char *to, u32 cap)
 {
@@ -161,25 +182,31 @@ static int narrow(char *to, int cap, const wchar_t *path)      /* the call takes
   return !path[i];
 }
 
-static void take_art(const u8 *p, u32 n)               /* p 0: the song has none */
+static void take_art(const u8 *p, cover_key key, u32 version)
 {
   static u32 made[SONG_ART * SONG_ART], count;
   source s;
-  int ok = p && source_open(&s, p, n);
+  u32 n = key.n;
+  int ok = source_open(&s, p, n);
   if (ok) {
     for (int y = 0; y < SONG_ART; y++) for (int x = 0; x < SONG_ART; x++) made[y * SONG_ART + x] = source_mean(&s, x, y, SONG_ART);
     LOG("[dim] a cover of %u kB, %dx%d, for the map", n >> 10, s.w, s.h);
     source_close(&s);
   }
   lock_in(&lk);
-  if (ok) { memcpy(art, made, sizeof art); art_number = ++count; } else art_number = 0;
+  if (ok && version == generation) {
+    current = recent;
+    for (int i = 1; i < COVERS; i++) if (recent[i].used < current->used) current = &recent[i];
+    current->key = key; current->used = ++clock_art; current->number = ++count;
+    memcpy(current->pixels, made, sizeof made);
+  }
   lock_out(&lk);
 }
 u32 dim_art(u32 *to, u32 have)
 {
   lock_in(&lk);
-  u32 now = art_number;
-  if (to && now && now != have) memcpy(to, art, sizeof art);
+  u32 now = current ? current->number : 0;
+  if (to && now && now != have) memcpy(to, current->pixels, sizeof current->pixels);
   lock_out(&lk);
   return now;
 }
@@ -191,21 +218,33 @@ static void take_cover(int none)                       /* none: the car's own li
   DWORD put = 0;
   lock_in(&lk);
   u8 *b = fresh;
-  u32 n = fresh_n;
-  fresh = 0; news = 0;
-  cover[0] = 0;
+  cover_key key = requested;
+  u32 n = key.n, version = generation;
+  int clear = cleanup, decode = want_art && !current;
+  fresh = 0; news = cleanup = 0;
   lock_out(&lk);
-  take_art(g_set.map_song && g_set.map == MAP_LIVE ? b : 0, n);
+  if (clear) for (int i = 0; i < 2; i++) {
+    wsprintfW(w, L"%scover%d.img", g_data, i);
+    DeleteFileW(w);
+  }
   if (!b) return;
+  if (decode) take_art(b, key, version);
   if (none) { ihu_free(b); return; }
   int known = n >= 8 && ((b[0] == 0x89 && b[1] == 'P') || (b[0] == 0xFF && b[1] == 0xD8) || (b[0] == 'B' && b[1] == 'M'));
-  if (!known || n > PICTURE_MOST) { u8 *s = smaller(b, n, &n); ihu_free(b); b = s; if (!b) return; }
-  turn ^= 1;                                           /* another name each time: the display may keep a picture by its name */
-  wsprintfW(w, L"%scover%d.img", g_data, turn);
-  HANDLE h = CreateFileW(w, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
-  if (h != INVALID_HANDLE_VALUE) { WriteFile(h, b, n, &put, 0); CloseHandle(h); }
-  if (put == n) { lock_in(&lk); narrow(cover, sizeof cover, w); lock_out(&lk); } else LOGE("[dim] the cover cannot be written, error %u", GetLastError());
-  ihu_free(b);
+  if (!known || n > PICTURE_MOST) { u8 *s = smaller(b, n, &n); ihu_free(b); b = s; }
+  if (b) {
+    wsprintfW(w, L"%scover%d.img", g_data, turn ^ 1);
+    HANDLE h = CreateFileW(w, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    if (h != INVALID_HANDLE_VALUE) { WriteFile(h, b, n, &put, 0); CloseHandle(h); }
+    if (put != n) LOGE("[dim] the cover cannot be written, error %u", GetLastError());
+    ihu_free(b);
+  }
+  lock_in(&lk);
+  if (version == generation) {
+    if (put && put == n && narrow(cover, sizeof cover, w)) turn ^= 1;
+    else { cover[0] = 0; requested.n = 0; }
+  }
+  lock_out(&lk);
 }
 
 /* ---- the map ---- */
@@ -333,7 +372,8 @@ static int wanted(view *v, const ui_state *u)          /* 1: the turn, 2: the so
   fmt(v->line[1], sizeof v->line[1], "%s", u->artist);
   fmt(v->line[2], sizeof v->line[2], "%s", u->album);
   fmt(v->line[3], sizeof v->line[3], "%s", u->title);
-  memcpy(v->picture, map ? map_file : cover, sizeof cover);
+  if (map) memcpy(v->picture, map_file, sizeof cover);
+  else dim_cover_file(v->picture, sizeof v->picture);
   return map ? 3 : 2;
 }
 
@@ -387,7 +427,7 @@ static DWORD dim_thread(void *unused)
       if (!once_more || since < 3000) continue;
       once_more = 0;
     } else {
-      once_more = 1;
+      once_more = kind != 2 || !now.picture[0];     /* repeating accepted cover art makes the display reload it */
       /* only the distance is new: not so often, as the car sends the picture to the display again each time */
       if (kind == 1 && before == 1 && good == 1 && since < 2000 && shown.far && str_eq(now.picture, shown.picture) && str_eq(now.line[1], shown.line[1]) && str_eq(now.line[3], shown.line[3])) continue;
     }

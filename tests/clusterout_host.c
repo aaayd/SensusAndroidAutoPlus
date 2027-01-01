@@ -204,6 +204,9 @@ int main(int argc, char **argv)
     for (int i = 0; i < SONG_ART * SONG_ART; i++) art[i] = knob("cover", 0) == 2 ? 0xFFFFFF : knob("cover", 0) == 3 ? (i % SONG_ART < 50 ? 0x2060F0 : 0xF0A020) : 0xC04000 + (i & 127);      /* 2: white, 3: blue at the left and orange at the right */
     if (knob("light", 0)) { strip_light(1); strip_song(knob_text("title"), knob_text("artist"), knob("art", 0) ? art : 0, knob("art", 0)); strip_light(knob("light", 0) == 1); }      /* 2: light, and then dark */
     if (knob("alone", 0)) { strip_alone(1); strip_ground(knob("cover", 0)); if (knob("light", 0)) strip_light(1); strip_song(knob_text("title"), knob_text("artist"), knob("art", 0) ? art : 0, knob("art", 0)); strip_time(knob("at", 0), knob("lasts", 0)); }
+    strip_layout(knob("music", 1) == 2, knob("song_clear", 20), 0);
+    strip_song(knob_text("title"), knob_text("artist"), knob("art", 0) ? art : 0, knob("art", 0));
+    strip_layout(knob("music", 1) == 2, knob("song_clear", 20), knob("ms", 0));
     printf("song %d\n", strip_song(knob_text("title"), knob_text("artist"), knob("art", 0) ? art : 0, knob("art", 0)));
   }
   int rounds = knob("rounds", 1), pictures_n = knob("pictures", 3), result = 0;

@@ -233,18 +233,69 @@ line("line-none"); m = shot("line-none")(520, 120); want = [tuple(b + (c - b) * 
 ok("its ground from solid to not there at all, and the writing stays white", all(all(abs(x - y) <= 3 for x, y in zip(g, w)) and n > 200 for (g, n), w in zip(grounds, want)), (grounds, want))
 ok("without a turn there is nothing", line("line-none")[1:3] == (0, None))
 # ---- the song, below the map ----
-def red(at): return [(x, y) for y in range(274, 480) for x in range(W) if at(x, y)[0] == 0xC0 and at(x, y)[1] == 0x40]
+def red(at): return [(x, y) for y in range(296, 480) for x in range(W) if at(x, y)[0] == 0xC0 and at(x, y)[1] == 0x40]
 c, wide, box, wrong, top = line("song-art", "title=Magic Order", "artist=Argy", "art=1"); a, none = shot("song-art"), shot("line-none")
-ok("the song: the map above it is whole, below it is dark from edge to edge", not c and not wrong and top == {255} and box[1] == 274 and box[3] == 479 and all(max(a(x, y)) < 30 for y in (274, 278, 409, 479) for x in range(W)), (c, box, wrong))
-r = red(a); ok("its cover is whole, above the car's frame", len(r) == 100 * 100 and max(y for _, y in r) < 411 and min(x for x, _ in r) >= 100, (len(r), r[:1], r[-1:]))
-ok("the title in white, who plays in grey below it", white(a, 208, 290, 540, 340) > 200 and not white(a, 208, 344, 540, 404) and white(a, 208, 344, 540, 404, 150) > 60, (white(a, 208, 290, 540, 340), white(a, 208, 344, 540, 404), white(a, 208, 344, 540, 404, 150)))
-line("song-plain", "title=Magic Order"); a = shot("song-plain"); ok("without a cover the title begins at the left", not red(a) and white(a, 100, 280, 208, 408) > 60)
-c, wide, box, wrong, top = line("song-long", "title=" + "A song with a very long name " * 5, "artist=" + "Somebody " * 18, "art=1"); a = shot("song-long"); ok("long names stay beside it", not c and not wrong and not white(a, 540, 274, W, 480, 40) and len(red(a)) == 100 * 100)
+ok("the rounded music card leaves the surrounding map intact", not c and not wrong and top == {255} and box == (100, 296, 539, 407)
+   and all(a(x, y) == none(x, y) for x in (100, 539) for y in (296, 407)), (c, box, wrong))
+for mode, y in [(1, 300), (2, 328)]:
+    for clear in (0, 50, 100):
+        line("blend", "music=" + str(mode), "title=Magic Order", "art=1", "song_clear=" + str(clear), "sign=3", "clear=20")
+        blend = shot("blend")
+        side = 100 if mode == 1 else 72
+        top = 402 - side
+        ok("all four corners show the card or map with a smooth transition",
+           all(blend(x, row) == blend(x, row - dy) and blend(x + 10 * dx, row)[0] == 192
+               and blend(x + 7 * dx, row) not in (blend(x, row), blend(x + 10 * dx, row))
+               for x, dx in [(108, 1), (107 + side, -1)] for row, dy in [(top, 1), (401, -1)]))
+        expected = tuple(round((bg * (100 - clear) + base * clear) / 100) for bg, base in zip((26, 36, 68), none(320, y)))
+        ok("mode %d, transparency %d: only the card background fades" % (mode, clear),
+           all(abs(got - want) <= 2 for got, want in zip(blend(320, y), expected))
+           and len(red(blend)) == (100 if mode == 1 else 72) ** 2 - 124 and white(blend, 220, 332, 510, 390) > 100
+           and blend(320, 55) == shot("line-short")(320, 55), (blend(320, y), expected))
+r = red(a); ok("its cover is whole, above the car's frame", len(r) == 100 * 100 - 124 and max(y for _, y in r) < 411 and min(x for x, _ in r) >= 100, (len(r), r[:1], r[-1:]))
+ok("the title in white, who plays in grey below it", white(a, 208, 296, 540, 352) > 200 and not white(a, 208, 352, 540, 404) and white(a, 208, 352, 540, 404, 150) > 60, (white(a, 208, 296, 540, 352), white(a, 208, 352, 540, 404), white(a, 208, 352, 540, 404, 150)))
+line("song-plain", "title=Magic Order"); a = shot("song-plain"); ok("without a cover the title begins at the left", not red(a) and white(a, 100, 296, 208, 408) > 60)
+c, wide, box, wrong, top = line("song-long", "title=" + "A song with a very long name " * 5, "artist=" + "Somebody " * 18, "art=1"); a = shot("song-long"); ok("long names stay beside it", not c and not wrong and all(a(x, y) == none(x, y) for x in range(540, W) for y in range(296, 480)) and len(red(a)) == 100 * 100 - 124)
+for mode in (1, 2):
+    for field in ("title", "artist"):
+        args = ["music=" + str(mode), "art=1", field + "=A very long name that should move across the music box", ("artist" if field == "title" else "title") + "=Still"]
+        for ms in (0, 1800, 3200): line("scroll-" + str(ms), *args, "ms=" + str(ms))
+        initial, pause, later = [shot("scroll-" + str(ms)) for ms in (0, 1800, 3200)]
+        split = 352 if mode == 1 else 366
+        start = 216 if mode == 1 else 188
+        changes = [(x, y) for y in range(296, 408) for x in range(100, 540) if initial(x, y) != later(x, y)]
+        ok("mode %d: only the long %s moves after a pause" % (mode, field),
+           len(changes) > 100 and all(x >= start and (y < split) == (field == "title") for x, y in changes)
+           and all(initial(x, y) == pause(x, y) for x, y in changes))
+# Nineteen 22-pixel letters in a 316-pixel space travel 102 pixels in 5.08 seconds.
+def scroll_frame(ms, letters=19):
+    raw = run(plain, "pictures=2", "song_clear=0", "art=1", "title=" + "W" * letters, "ms=" + str(ms))[4]
+    return b"".join(raw[(y * W + 216) * 4:(y * W + 532) * 4] for y in range(312, 392))
+
+
+def shifted(a, b, pixels):
+    stride = 316 * 4
+    return a != b and all(a[i + pixels * 4:i + stride] == b[i:i + stride - pixels * 4] for i in range(0, len(a), stride))
+
+
+first, slow, fast, near, end = [scroll_frame(ms) for ms in (0, 2500, 3500, 6580, 7080)]
+ok("text eases away from the start and slows down at the end", shifted(first, slow, 3) and shifted(first, fast, 25) and shifted(near, end, 3))
+ok("text pauses, then retraces the same path without jumping", end == scroll_frame(8500) and near == scroll_frame(9580)
+   and fast == scroll_frame(12660) and slow == scroll_frame(13660) and first == scroll_frame(14160))
+short = scroll_frame(0, 15)  # Only fourteen pixels of overflow, too little room to reach full speed.
+ok("short overflow moves gently in both directions", shifted(short, scroll_frame(3000, 15), 7)
+   and shifted(short, scroll_frame(4000, 15), 14) and scroll_frame(3000, 15) == scroll_frame(7000, 15)
+   and short == scroll_frame(8000, 15))
 line("song-turn", "title=Magic Order", "artist=Argy", "art=1", "sign=3", "distance=300 m", "road=Molenstraat"); a, b, d = shot("song-turn"), shot("line-short"), shot("song-art")
-ok("the turn is where it was, and the song too", all(a(x, y) == b(x, y) for y in range(0, 274, 2) for x in range(0, W, 3)) and all(a(x, y) == d(x, y) for y in range(274, 480, 2) for x in range(0, W, 3)))
+ok("the turn is where it was, and the song too", all(a(x, y) == b(x, y) for y in range(0, 296, 2) for x in range(0, W, 3)) and all(a(x, y) == d(x, y) for y in range(296, 480, 2) for x in range(0, W, 3)))
 line("song-light", "title=Magic Order", "artist=Argy", "art=1", "light=1"); a = shot("song-light")
-ok("in the light theme it is light from edge to edge, and what is written dark", all(min(a(x, y)) > 220 for y in (274, 278, 409, 479) for x in range(W)) and sum(max(a(x, y)) < 60 for y in range(280, 408) for x in range(208, 540)) > 60 and len(red(a)) == 100 * 100 and all(a(x, y) == d(x, y) for y in range(0, 274, 2) for x in range(0, W, 3)))
-line("song-dusk", "title=Magic Order", "artist=Argy", "art=1", "light=2"); a = shot("song-dusk"); ok("dusk while a song plays: the same one, written anew", all(a(x, y) == d(x, y) for y in range(274, 480) for x in range(W)))
+ok("like the turn card, music keeps its tint in the light theme", all(a(x, y) == d(x, y) for y in range(296, 480) for x in range(W)))
+line("song-dusk", "title=Magic Order", "artist=Argy", "art=1", "light=2"); a = shot("song-dusk"); ok("dusk while a song plays: the same one, written anew", all(a(x, y) == d(x, y) for y in range(296, 480) for x in range(W)))
+line("song-compact", "music=2", "title=Magic Order", "artist=Argy", "art=1")
+a = shot("song-compact")
+ok("compact leaves the top 324 rows unchanged", all(a(x, y) == none(x, y) for y in range(324) for x in range(W)))
+ok("compact cover remains 72 pixels wide with rounded corners", len(red(a)) == 72 * 72 - 124 and all(108 <= x < 180 and 330 <= y < 402 for x, y in red(a)))
+ok("compact keeps both lines", white(a, 184, 324, 540, 366) > 200 and white(a, 184, 366, 540, 408, 150) > 60)
 # ---- the song alone, with how far it is ----
 def alone(name, at, lasts, *more): line(name, "title=Magic Order", "artist=Argy", "art=1", "alone=1", "at=%d" % at, "lasts=%d" % lasts, *more); return shot(name)
 a = alone("alone-none", 0, 0); ok("neither how far nor how long is known: nothing below the song", all(max(a(x, y)) < 30 for y in range(296, 480) for x in range(W)))

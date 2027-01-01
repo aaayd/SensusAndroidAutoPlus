@@ -7,6 +7,7 @@ Item {
     property variant values: []
     property variant texts: []
     property int now: 0
+    property alias frameWidth: frame.width
     property int at: 0
     signal picked(int value)
     function look() { for (var i = 0; i < values.length; i++) if (values[i] === now) at = i; }

@@ -64,19 +64,28 @@ Item {
     property bool mapThere: display > 0 && map > 0 && !(songAlone && mapSong)
     property bool songThere: display > 0 && map === 3 && mapSong > 0
     property bool songNext: false                  // what the warning on a weak unit is about: the song alone
+    // The phone draws labels and attribution using the margins agreed at connection.
+    function checkSongRoom(wanted) {
+        if (!mapHeld && songRoom >= 0 && songRoom !== wanted) askAnew();
+    }
     function pickMaps(on) {
         if (!on) command(songThere ? 27 : 12, songThere ? 1 : 0);
         else if (songThere) {
             command(27, 0);
             if (mapHeld) command(12, 3);           // tried again
+            else checkSongRoom(1 + songCompact);
         }
         else { songNext = false; if (oldUnit) asking = 3; else mapsOn(); }
     }
     function pickSong(on) {
-        if (on && mapThere && map === 3) { if (songAlone) command(27, 0); command(26, 1); if (oldUnit && songRoom === 0 && !mapHeld) askAnew(); }      // at once, over the map's lower edge; from the next connection on the phone draws its map higher. Seen in a 3.0, the map looks cut off until then: so it is asked
+        if (on && mapThere && map === 3) {
+            if (songAlone) command(27, 0);
+            command(26, 1);
+            checkSongRoom(1 + songCompact);
+        }
         else if (on && mapThere) { command(26, 1); command(12, 3); askAnew(); }      // the old still map: the live one takes its place
         else if (on) { songNext = true; if (oldUnit) asking = 3; else mapsOn(); }
-        else if (mapThere) command(26, 0);         // at once; the phone keeps the song's place free until the next connection
+        else if (mapThere) { command(26, 0); checkSongRoom(0); }         // at once; the phone keeps the song's place free until the next connection
         else command(12, 0);                       // no more: the song taken away first would show the map for a moment
     }
     function mapsOn() {                            // the phone is told of the map at the start as well
@@ -103,8 +112,10 @@ Item {
     property int map: 0                            // a small map on the driver display, 1: when no route runs, 2: always, 3: a live one
     property int mapSong: 0                        // 1: the song is below that live map
     property int songAlone: 0                      // 1: and no map, the song alone
+    property int songTransparency: 20
+    property int songCompact: 0
     property int songCover: 0                      // the song alone: 0 on plain ground, 1 on its own cover, blurred
-    property int songRoom: 0                       // 1: the phone that is connected keeps its map above the song's place; -1: there is no room for one, and connecting anew makes none
+    property int songRoom: 0                       // space reserved at connection: 0 off, 1 Large, 2 Compact, -1 unavailable
     property int side: 0                           // the settings' two pages. 0: the center screen, 1: the driver display
     property int transparency: 20                  // of the card with the next turn on that live map, in percent
     property int mapWidth: 0                        // the live map's picture in a size of its own, for a driver display theme that shows more; 0: 640x480
@@ -485,13 +496,31 @@ Item {
             }
             Column {
                 objectName: "driverRows"; visible: plane.side === 1
-                width: parent.width; spacing: 12
-                Flip { objectName: "maps"; width: parent.width; height: 96; name: "Map"; now: plane.mapThere ? 1 : 0; onPicked: plane.pickMaps(value)
+                id: driver
+                property bool dense: rows.mapped && plane.songThere && plane.turnCard === 0
+                width: parent.width; spacing: dense ? 8 : 12
+                Flip { objectName: "maps"; width: parent.width; height: driver.dense ? 76 : 96; name: "Map"; now: plane.mapThere ? 1 : 0; onPicked: plane.pickMaps(value)
                        hint: plane.smallDisplay ? "Only the turns: a map needs the 12.3-inch display" : now && plane.mapHeld ? "Stopped after a restart. Turn off and on to retry."
                        : now && plane.mapView >= 0 && plane.mapView !== 2 ? "No map there? Set its application to Map in the car" : "Set the driver display application to Map" }
-                Flip { objectName: "song"; visible: !plane.smallDisplay; width: parent.width; height: 96; name: "Music"; hint: rows.mapped ? "The song, below the map" : now && plane.mapHeld ? "Stopped after a restart. Turn off and on to retry." : "The song with its cover"; now: plane.songThere ? 1 : 0; onPicked: plane.pickSong(value) }
+                Flip {
+                    objectName: "song"; visible: !plane.smallDisplay; width: parent.width; height: driver.dense ? 76 : 96; name: "Music"
+                    hint: rows.mapped ? (now ? "" : "The song, below the map") : now && plane.mapHeld ? "Stopped after a restart. Turn off and on to retry." : "The song with its cover"
+                    now: plane.songThere ? 1 : 0; onPicked: plane.pickSong(value)
+                    Choice {
+                        objectName: "songSize"; z: 2; visible: rows.mapped && plane.songThere
+                        anchors { right: parent.right; rightMargin: 116; verticalCenter: parent.verticalCenter }
+                        width: 332; frameWidth: 316; values: [1, 0]; texts: ["Compact", "Large"]; now: plane.songCompact
+                        onPicked: { if (value !== now) { plane.command(42, value); plane.checkSongRoom(1 + value); } }
+                    }
+                }
+                Slide {
+                    objectName: "songTransparency"; visible: rows.mapped && plane.songThere
+                    width: parent.width; height: driver.dense ? 72 : 80
+                    name: "Transparency"; hint: "Music card on the map"; now: plane.songTransparency
+                    onPicked: plane.command(43, value)
+                }
                 Choice { objectName: "songCover"; visible: !plane.smallDisplay && plane.oldUnit === 1 && plane.songThere && !plane.mapThere; width: parent.width; height: 88; name: "Background"; values: [0, 1]; texts: ["Plain", "Cover"]; now: plane.songCover; onPicked: { if (value !== now) plane.command(41, value); } }
-                Slide { objectName: "mapZoom"; visible: rows.mapped && plane.mapTouch === 0; width: parent.width; height: 80; name: "Map zoom"; hint: "Lower: more road"; now: plane.mapZoom; lo: 60; hi: 170; by: 5; onPicked: { plane.command(30, value); plane.askAnew(); } }
+                Slide { objectName: "mapZoom"; visible: rows.mapped && plane.mapTouch === 0; width: parent.width; height: driver.dense ? 72 : 80; name: "Map zoom"; hint: "Lower: more road"; now: plane.mapZoom; lo: 60; hi: 170; by: 5; onPicked: { plane.command(30, value); plane.askAnew(); } }
                 Card {
                     objectName: "mapPinch"; visible: rows.mapped && plane.mapTouch === 1; width: parent.width; height: 80
                     Text { x: 24; height: parent.height; verticalAlignment: Text.AlignVCenter; text: plane.tr("Map zoom (test)"); color: plane.ink; font.pixelSize: 27 }
@@ -501,12 +530,12 @@ Item {
                         Press { width: 130; height: 60; label: "+"; onHit: plane.command(31, 1) }
                     }
                 }
-                Slide { objectName: "transparency"; visible: rows.mapped && plane.turnCard === 0; width: parent.width; height: 80; name: "Transparency"; hint: "Turn card on the map"; now: plane.transparency; onPicked: plane.command(16, value) }
+                Slide { objectName: "transparency"; visible: rows.mapped && plane.turnCard === 0; width: parent.width; height: driver.dense ? 72 : 80; name: "Transparency"; hint: "Turn card on the map"; now: plane.transparency; onPicked: plane.command(16, value) }
                 Card {
-                    objectName: "turnCard"; visible: rows.mapped; width: parent.width; height: 80
-                    Choice { width: parent.width; height: 80; name: "Turn by turn"; values: [0, 1]; texts: ["Ours", "App's"]; now: plane.turnCard; onPicked: plane.command(25, value) }
+                    objectName: "turnCard"; visible: rows.mapped; width: parent.width; height: driver.dense ? 72 : 80
+                    Choice { width: parent.width; height: driver.dense ? 72 : 80; name: "Turn by turn"; values: [0, 1]; texts: ["Ours", "App's"]; now: plane.turnCard; onPicked: plane.command(25, value) }
                 }
-                Flip { objectName: "hudGuidance"; width: parent.width; height: 84; name: "Head-up display"; hint: "The next turn, in a car that has one"; now: plane.hudGuidance; onPicked: plane.command(29, value) }
+                Flip { objectName: "hudGuidance"; width: parent.width; height: driver.dense ? 76 : 84; name: "Head-up display"; hint: "The next turn, in a car that has one"; now: plane.hudGuidance; onPicked: plane.command(29, value) }
             }
         }
 

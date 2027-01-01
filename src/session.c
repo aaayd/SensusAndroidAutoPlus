@@ -119,7 +119,7 @@ static void show_stage(int stage, const char *why)
   else fmt(d, sizeof d, "%s", why);
   ui_link(1, "It did not work", d);
 out:
-  if (stage == AA_VERSION) dim_cover(0, 0);            /* the last song belongs to the last session */
+  if (stage == AA_VERSION || stage == AA_ENDED || stage == AA_FAILED) dim_clear();            /* the last song belongs to the last session */
   lock_in(&ui_lk);
   ui.stage = stage;
   if (stage != AA_RUNNING) ui.projecting = ui.guiding = ui.playing = ui.exit = ui.exit_angle = ui.lanes[0] = 0;
@@ -141,7 +141,26 @@ static void on_map(void *c, const u8 *p, u32 n, u32 ts, int config)
   else if (map_over) aa_map_done(core, 1);
   else if (cluster_push(p, n, ts, config)) aa_map_done(core, 1);
 }
-static void on_cover(void *c, const u8 *p, u32 n) { (void)c; dim_cover(p, n); }
+/* Playback supplies all three fields, then the optional cover. Publish the fields together. */
+static int last_song, duration;
+static u32 last_song_at;
+static char track[3][170];
+static void on_cover(void *c, const u8 *p, u32 n)
+{
+  (void)c;
+  lock_in(&ui_lk);
+  int same = track[0][0] && str_eq(ui.title, track[0]) && str_eq(ui.artist, track[1]) && str_eq(ui.album, track[2]);
+  lock_out(&ui_lk);
+  if (p || !same) dim_cover(p, n);
+  lock_in(&ui_lk);
+  if (ui.title[0] && !str_eq(ui.title, track[0])) {
+    if (ui.at) last_song = ui.at, last_song_at = GetTickCount();
+    ui.at = 0;
+  }
+  ui.lasts = duration;
+  put(ui.title, sizeof ui.title, track[0]); put(ui.artist, sizeof ui.artist, track[1]); put(ui.album, sizeof ui.album, track[2]);
+  lock_out(&ui_lk);
+}
 static void on_turn_picture(void *c, const u8 *p, u32 n) { (void)c; dim_turn_picture(p, n); }
 static void on_audio(void *c, int stream, const u8 *p, u32 n) { (void)c; sound_data(stream, p, n); }
 
@@ -149,15 +168,14 @@ static void on_aac(void *c, const u8 *p, u32 n) { (void)c; sound_aac(p, n); }
 
 static int turn_ours, turn_refused, turn_proven;                    /* the next turn on the driver display's map is ours to show; the phone would not have it */
 int session_turn_ours(void) { return turn_ours; }
-static volatile int map_low;                           /* 1: this phone keeps its map above the song's place; -1: there is no room for the song at all; 0: it was not asked to */
+static volatile int map_low;                           /* 1: Large, 2: Compact negotiated at connection; -1: there is no room for the song at all; 0: it was not asked to */
 int session_map_low(void) { return map_over ? 0 : map_low; }
 int session_song_fits(void) { return map_low >= 0 && !map_over; }      /* Music switched on in a session that began without it: the song is there at once, over the map's lower edge, and from the next connection on the map is above it */
 int session_map_light(void) { return g_set.map_theme ? g_set.map_theme == 1 : !at_night; }
 
 static void on_event(void *c, int e, int a, int b, const char *t)
 {
-  static int other_exit, last_song;                    /* last_song: how far the one before this was, */
-  static u32 last_song_at;                             /* when the next one came */
+  static int other_exit;
   (void)c;
   switch (e) {
   case AA_EV_STAGE:
@@ -197,9 +215,9 @@ static void on_event(void *c, int e, int a, int b, const char *t)
     break;
   case AA_EV_DISTANCE: lock_in(&ui_lk); put(ui.distance, sizeof ui.distance, t); far_at = GetTickCount(); lock_out(&ui_lk); break;
   case AA_EV_SONG:
-    lock_in(&ui_lk);
-    if (!a && ui.title[0] && !str_eq(ui.title, t)) { if (ui.at) last_song = ui.at, last_song_at = GetTickCount(); ui.at = 0; }      /* the next song: how far it is comes a second later, and until then the last one's stood there */
-    if (a == 3) ui.lasts = b; else if (a == 2) put(ui.album, sizeof ui.album, t); else if (a) put(ui.artist, sizeof ui.artist, t); else put(ui.title, sizeof ui.title, t); lock_out(&ui_lk); break;
+    if (a == 3) duration = b;
+    else if ((unsigned)a < 3) put(track[a], sizeof track[a], t);
+    break;
   case AA_EV_LANES: lock_in(&ui_lk); put(ui.lanes, sizeof ui.lanes, t); lock_out(&ui_lk); break;
   case AA_EV_PLAYING:
     sound_playing(a);
@@ -362,7 +380,7 @@ void session_open(int wireless)
     if (c.map_edge_top + c.map_edge_y > 400) { c.map_edge_top = 44; c.map_edge_y = 72; }
     LOG("[session] the live map: %d dpi; the phone is told that %d points at each side, %d above and %d below are covered on the driver display (area %d)", c.map_dpi, c.map_edge_x, c.map_edge_top, c.map_edge_y, g_set.live_area);
     t_ours = !g_set.map_card && !turn_refused;
-    int pw = g_set.live_w, ph = g_set.live_h, coded_w = 0, coded_h = 0, card = STRIP_Y + STRIP_H + 6, tight = 120, under = H_PLANE - SONG_Y + 6, high = H_PLANE;      /* card: the lowest that leaves our card out, in rows of the plane. With a song below the map less than that, tight: what is left is high enough to drive by. under: what the song takes */
+    int pw = g_set.live_w, ph = g_set.live_h, coded_w = 0, coded_h = 0, card = STRIP_Y + STRIP_H + 6, tight = 120, compact = g_set.song_compact, under = H_PLANE - song_top(compact) + 6, high = H_PLANE;      /* card: the lowest that leaves our card out, in rows of the plane. With a song below the map less than that, tight: what is left is high enough to drive by. under: what the song takes */
     if (g_set.live_area == 3 && (g_set.live_w || g_set.live_h)) {      /* "Custom": a picture of another size, for a driver display that shows more than the car's own theme does */
       for (int k = 2; k <= 8 && pw >= 200 && ph >= 200 && !aa_map_coded(pw, ph, 0, 0); k++) {      /* larger than a phone sends, as a display of 2400x700: the same shape, a half, a third... of it */
         if (!aa_map_coded(g_set.live_w / k, g_set.live_h / k, 0, 0)) continue;
@@ -386,7 +404,7 @@ void session_open(int wireless)
     }
     if (g_set.map_song) {
       int top = t_ours && c.map_edge_top < tight ? tight : c.map_edge_top, below = c.map_edge_y < under ? under : c.map_edge_y;
-      song = top + below <= high * 3 / 4;
+      song = top + below <= high * 3 / 4 ? 1 + compact : 0;
       if (song) {
         c.map_edge_top = top; c.map_edge_y = below; card = tight;
         if (!g_set.live_area && g_set.live_edge_x < 0) c.map_edge_x = 96;      /* what the phone writes in the lower corners is now where the gauges are widest: with 80 the last letter of "Google Maps" was cut (on photographs of an IHU 3.0) */
@@ -400,7 +418,7 @@ void session_open(int wireless)
    * down on its bar (the phone's app 18.2, read). 3.2 to 3.4 said 4.3 with our turn card, which was as it came then; since 3.5.0 the card is the navigation app's and
    * 1.6 was said, without the button. protocol_plain = 1 in settings.txt: as from 3.5.0 to 3.8.22 */
   if (!g_set.plain_protocol && !turn_refused && c.protocol < 43) c.protocol = 43;      /* a phone that refuses 4.3 is asked with 1.x the next time, as with our card */
-  map_low = song ? 1 : g_set.map_song && wide ? -1 : 0;
+  map_low = song ? song : g_set.map_song && wide ? -1 : 0;
   c.map_touch = wide && g_set.live_touch;
   aac_asked = c.aac = wireless && g_set.wifi_aac && !aac_refused;
   c.sound_ahead = wireless ? 16 : 0;
@@ -465,7 +483,7 @@ void session_map(int on)
 }
 void session_map_again(void) { lock_in(&lk); if (!map_over) aa_map_again(core); lock_out(&lk); }
 void session_map_over(void) { lock_in(&lk); map_over = 1; aa_map(core, 0); lock_out(&lk); }
-void session_audio_focus(int state, int by_itself) { if (state == AA_FOCUS_GAIN) dim_again(); if (!core) return; lock_in(&lk); aa_audio_focus(core, state, by_itself); lock_out(&lk); }
+void session_audio_focus(int state, int by_itself) { if (state == AA_FOCUS_GAIN && by_itself) dim_again(); if (!core) return; lock_in(&lk); aa_audio_focus(core, state, by_itself); lock_out(&lk); }
 void session_mic(const short *pcm, int samples) { if (!core) return; lock_in(&lk); aa_mic(core, pcm, samples); lock_out(&lk); }
 void session_driving(int r) { lock_in(&lk); restricted = r; if (core) aa_driving(core, r ? AA_DRIVE_RESTRICTED : AA_DRIVE_FREE); lock_out(&lk); }
 void session_night(int n) { lock_in(&lk); at_night = n; if (core) aa_night(core, n); lock_out(&lk); }

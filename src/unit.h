@@ -92,6 +92,8 @@ typedef struct {
   int plain_protocol;                                  /* 1: version 1.x is said to the phone unless our turn card needs 4.3, as from 3.5.0 to 3.8.22: the phone then has no button for leaving Android Auto on its bar. settings.txt only */
   int calls_quiet;                                     /* 1: no warning that the phone is not in the car's Bluetooth: "do not show again" was chosen, or the setting */
   char language[16];                                   /* "pl": of the app's texts, see lang.c. "": by itself. settings.txt only */
+  int song_compact;                                    /* smaller song box below the map */
+  int song_transparency;                               /* music card over the live map, 0 to 100 percent */
 } settings;
 extern settings g_set;
 void settings_load(void);
@@ -197,7 +199,7 @@ void session_ui(ui_state *u);
 void ui_far(char *to, int cap, const ui_state *u);     /* how far, and the exit of a roundabout: "350 m, exit 2" */
 void session_plain_sound(const char *why);             /* the AAC cannot be used: plain samples from now on, and the phone is asked once more */
 int session_turn_ours(void);                            /* 1: the phone leaves the next turn out of its map on the driver display, and we show it */
-int session_map_low(void); int session_song_fits(void);                             /* -1: there is no room for a song; 1: the phone keeps to the upper part of the live map, as a song may be below it */
+int session_map_low(void); int session_song_fits(void);                             /* -1: there is no room for a song; 0: no song requested; 1: Large; 2: Compact */
 int session_map_light(void);                           /* 1: the live map is to be light now, 0: dark */
 void ui_video_bad(int bad);                            /* 1: the decoder does not work, 2: it is left alone, see video_check */
 void ui_link(int connected, const char *head, const char *detail);     /* what the cable is doing, while there is no session */
@@ -269,6 +271,7 @@ void *qvi(const char *name);                           /* a function of QtVictor
 /* ---- dim.c: the driver display ---- */
 void dim_start(void);
 void dim_turn_picture(const u8 *p, u32 n);             /* the navigation app's own picture of the next turn, a file; n 0: none */
+void dim_clear(void);
 void dim_cover(const u8 *p, u32 n);                    /* the song's picture, a file; n 0: none */
 u32  dim_art(u32 *to, u32 have);                       /* the song's cover for the live map, SONG_ART x SONG_ART points (strip.h): its number, 0 without one. Copied only if it is not the one there, and `to` is not 0 */
 void dim_cover_file(char *to, u32 cap);                /* where it is now, "": there is none */
