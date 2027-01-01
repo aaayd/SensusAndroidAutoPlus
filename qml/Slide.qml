@@ -14,7 +14,7 @@ Card {
     property int shown: area.pressed ? drag : now
     signal picked(int value)
     Column {
-        anchors { left: parent.left; leftMargin: 24; verticalCenter: parent.verticalCenter }
+        anchors { left: parent.left; leftMargin: 54; verticalCenter: parent.verticalCenter }
         spacing: 2
         Text { text: plane.tr(me.name); color: plane.ink; font.pixelSize: 27 }
         Text { objectName: me.objectName + "Hint"; text: plane.tr(me.hint); color: plane.soft; font.pixelSize: 21 }
@@ -22,7 +22,7 @@ Card {
     Item {
         id: track
         objectName: me.objectName + "Track"
-        anchors { left: parent.left; leftMargin: 272; right: parent.right; rightMargin: 124; top: parent.top; bottom: parent.bottom }
+        anchors { left: parent.left; leftMargin: 302; right: parent.right; rightMargin: 124; top: parent.top; bottom: parent.bottom }
         Rectangle { anchors.verticalCenter: parent.verticalCenter; width: parent.width; height: 12; radius: 6; color: plane.line }
         Rectangle { anchors.verticalCenter: parent.verticalCenter; width: parent.width * me.part; height: 12; radius: 6; color: plane.primary }
         Rectangle { x: parent.width * me.part - width / 2; anchors.verticalCenter: parent.verticalCenter; width: area.pressed ? 46 : 38; height: width; radius: width / 2; color: plane.primary }
@@ -36,4 +36,5 @@ Card {
         onPositionChanged: follow(mouse.x)
         onReleased: { if (me.drag !== me.now) me.picked(me.drag); }
     }
+    InfoButton { width: area.x; topic: me.name }
 }

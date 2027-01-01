@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The other languages (lang/): every text of the app is in every file and nothing else is, and on every page each text is in that
 language, whole, and where it belongs.  python tests/lang.py [pt] for one of them; pictures are in build/page/"""
+import json
 import os
 import re
 import sys
@@ -26,6 +27,18 @@ def literals(s): return [x.replace('\\"', '"') for x in re.findall(r'"((?:[^"\\]
 texts = set(re.findall(r'plane\.tr\("([^"]+)"\)', source("qml", "main.qml") + source("qml", "NumberKeys.qml")))
 page = re.sub(r"(?<!:)//.*", "", source("qml", "main.qml") + source("qml", "NumberKeys.qml"))
 for at in re.finditer(r"\b(?:name|hint|label|texts|model|\? \"Width\")(?::|(?= : \"Height))([^;\n]*(?:\n\s*: now[^\n]*)?)", page): texts |= set(literals(at.group(1)))
+
+
+def unique_topics(pairs):
+    assert len(dict(pairs)) == len(pairs), "Duplicate topic in Help.js"
+    return dict(pairs)
+
+
+help_topics = json.loads(source("qml", "Help.js").split("=", 1)[1], object_pairs_hook=unique_topics)
+panels = set(re.findall(r'\b(?:name|topic): "([^"]+)"', page)) - {"Sound"}
+check("every settings panel has help", panels == set(help_topics), panels ^ set(help_topics))
+texts.update(help_topics)
+texts.update("help." + topic for topic in help_topics)
 texts |= {"Width", "Height", "Next", "Del"}
 hint = re.search(r'#define HINT "(.*?)"', source("src", "usb.c")).group(1)
 c = re.sub(r'"\s*"', "", source("src", "usb.c").replace(" HINT ", ' "%s" ' % hint).replace("HINT", '"%s"' % hint)) + source("src", "session.c") + re.sub(r"LOG\(.*", "", source("src", "net.c"))
@@ -57,7 +70,7 @@ for f in files:
     check("%s: every text of the app" % f, not texts - set(w), sorted(texts - set(w)))
     check("%s: and no text that the app does not have" % f, not set(w) - texts, sorted(set(w) - texts))
     check("%s: numbers in their places" % f, all(re.findall("%.", a) == re.findall("%.", b) for a, b in pairs), [a for a, b in pairs if re.findall("%.", a) != re.findall("%.", b)])
-    check("%s: room for all of it" % f, len(w) <= 256 and sum(len(a) + len(b) + 2 for a, b in pairs) < 16000)
+    check("%s: room for all of it" % f, len(w) <= 256 and sum(len(a) + len(b) + 2 for a, b in pairs) < 24576)
 
 try: from PySide6.QtCore import QEventLoop, QObject, QPointF, QTimer, QUrl
 except ImportError: print("ok    (no PySide6 here: the pages are not looked at)"); sys.exit(1 if fails else 0)
@@ -82,7 +95,7 @@ LOOKS = [("no certificate", dict(identity=3)), ("a wrong one", dict(identity=2))
 heads = ["Starting", "Connect your phone", "Phone found", "Phone connected", "Phone connected over Wi-Fi", "This is an iPhone", "This device has no serial number", "The phone does not switch to Android Auto", "No certificate could be loaded",
          "Greeting the phone", "Securing the connection", "Waiting for the phone's consent", "Telling the phone about this screen", "Opening the channels", "Disconnected", "It did not work"]
 qml = "".join(source("qml", f) for f in os.listdir(os.path.join(HERE, "qml")) if f.endswith(".qml")); signs = set(literals(re.search(r"words\[AA_SIGNS\] = \{(.*?)\}", source("src", "dim.c"), re.S).group(1)))
-details = sorted(t for t in texts - set(heads) - signs if len(t) > 6 and '"%s"' % t not in qml and "%" not in t and t not in ("no answer", "no way there", "failed", "this unit's firewall does not permit it"))
+details = sorted(t for t in texts - set(heads) - signs if not t.startswith("help.") and len(t) > 6 and '"%s"' % t not in qml and "%" not in t and t not in ("no answer", "no way there", "failed", "this unit's firewall does not permit it"))
 
 
 def all_texts(item):
@@ -113,7 +126,7 @@ def wrong(w, seen):
         if up.property("radius") is None and up.property("spacing") is None and up.width() < 200 or up.property("radius") is not None and up.height() < 100 and abs(x.x() + x.width() / 2 - up.width() / 2) < 2:      # in a button, a choice or a step of the bar
             if b[2] - b[0] > up.width() - (4 if up.width() < 100 else 12): bad.append("too long for its place, by %d: %s" % (b[2] - b[0] - up.width() + (4 if up.width() < 100 else 12), t))
         for s in up.childItems() + (up.parentItem().childItems() if up.parentItem() else []):       # a name ends before the values or the track to its right
-            if s not in (x, up) and s.isVisible() and s.property("text") is None and 270 <= s.mapToScene(QPointF(0, 0)).x() - root.property("safeX") and s.width() >= 300 and s.height() < 120:
+            if s not in (x, up) and s.isVisible() and s.property("text") is None and 220 <= s.mapToScene(QPointF(0, 0)).x() - root.property("safeX") and s.width() >= 300 and s.height() < 120:
                 p = s.mapToScene(QPointF(0, 0))
                 if b[0] < p.x() < b[2] + 8 and p.y() < (b[1] + b[3]) / 2 < p.y() + s.height(): bad.append("runs into what is right of it, by %d: %s" % (b[2] + 8 - p.x(), t))
         boxes.append((b, t, x))
@@ -139,6 +152,17 @@ for lang, w in said.items():
         im = put(**k); im.save(os.path.join(OUT, "%s-%s.png" % (lang, re.sub(r"\W+", "-", name)))); b = wrong(w, seen)
         if name == "size keys": b = [x for x in b if not x.startswith("over each other")]      # the page is still behind it
         if b: bad[name] = b
+    put(leaf=1, advanced=True)
+    card = root.findChild(QObject, "helpCard")
+    for topic in help_topics:
+        root.setProperty("helpTopic", topic)
+        view.grabWindow()
+        shown = [x for x in all_texts(card)]
+        labels = [x.property("text") for x in shown]
+        seen.update(labels)
+        if labels != [w.get(topic, topic), w.get("help." + topic), w["OK"]] or card.height() > root.property("safeHeight") or any(x.property("truncated") or x.property("contentWidth") > x.width() + 1 for x in shown):
+            bad["help " + topic] = labels
+    root.setProperty("helpTopic", "")
     for i in range(max(len(heads), len(details))):      # what the app says while it connects, on the page and on the tile
         h, d = heads[i % len(heads)], details[i % len(details)]
         for where in (FULL, SMALL):
@@ -146,5 +170,13 @@ for lang, w in said.items():
             if b: bad.setdefault("while it connects", []).extend(b)
     check("%s: on every page each text is translated, whole and in its place" % lang, not bad, "\n      ".join("%s: %s" % (n, x) for n, b in bad.items() for x in sorted(set(b))))
     there = set(w[t] for t in texts if '"%s"' % t in qml and t in w); check("%s: and every text of the pages was seen" % lang, all(any(v == s or v in s or "%d" in v for s in seen) for v in there), [v for v in there if v not in seen])
-root.setProperty("wording", ""); put(leaf=1); check("without a language the pages are in English", {"Settings", "Theme", "Advanced"} <= {str(x.property("text")) for x in all_texts(root)})
+root.setProperty("wording", "")
+put(leaf=1, advanced=True)
+for topic, message in help_topics.items():
+    root.setProperty("helpTopic", topic)
+    view.grabWindow()
+    body = root.findChild(QObject, "helpBody")
+    check("English fallback for " + topic, bool(message) and body.property("text") == message and card.height() <= root.property("safeHeight"))
+root.setProperty("helpTopic", "")
+put(leaf=1); check("without a language the pages are in English", {"Settings", "Theme", "Advanced"} <= {str(x.property("text")) for x in all_texts(root)})
 print("FAILED: %s" % fails if fails else "all passed"); sys.exit(1 if fails else 0)

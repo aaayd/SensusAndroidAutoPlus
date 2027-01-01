@@ -228,8 +228,18 @@ Later on, sound that comes unasked is taken for the user's choice of this app as
 Its limits: play pressed on the phone right after the connection, or right after the radio was chosen, is refused; press it again, or in the car. An app on the phone that starts to play by itself later on gets the sound. A phone that does not tell whether it plays has to be started in the car. The app cannot know whether the radio plays, so without a radio the phone's music does not go on by itself either. And any touch of the phone's picture counts, whatever it was for,
 so a phone that starts its music by itself within 10 seconds of one gets the sound. 0, as it comes: the phone gets it whenever it asks.
 
+## Settings help
+
+Tap the circled i or the label to open help. On a switch row, only the switch on the right changes the setting.
+Tap OK or outside the card to close it.
+
+- **Edit English** in [qml/Help.js](../qml/Help.js). The file contains one JSON object assigned to `var topics`. Keep the setting name on the left and edit the sentence on the right.
+- **Translate** in `lang/<id>.txt` under `; Settings help`. For example, `help.Voice channel = …` supplies the explanation for Voice channel. Keep the key unchanged when editing either language. Missing help falls back to English.
+- **Add a setting** by giving a Choice, Flip, Slide or Step a name and using that exact name in the catalog. Add its label and `help.` entry to each language file. For a custom row, give InfoButton a topic and a width that ends before the first control.
+- Run `python tests/lang.py` to check coverage, translations and the size of every help card. Run `python tests/page.py` to check touch boundaries and commands.
+
 ## Other languages
-The app is there in English, Lithuanian and Polish: its pages, what it says while it connects, and the words of the turns on the driver display and the head-up display
+The app is there in English, Lithuanian, Polish and Traditional Chinese: its pages, what it says while it connects, and the words of the turns on the driver display and the head-up display
 ("Right", "Roundabout, exit 2"). Streets and distances come from the phone, in its language. The log is always in English.
 
 Each language is one file, `lang/<id>.txt`, UTF-8, with lines `English = translation`. To add one, copy `lang/pl.txt` to a file with the two letters of the new language and

@@ -156,9 +156,9 @@ public:
   void set(const char *name, int v) { if (root()) root()->setProperty(name, QVariant(v)); }
   void set(const char *name, const char *utf8)
   {
-    static wchar_t w[16384];                             /* the pages' words in another language are the longest */
+    static wchar_t w[24576];                             /* the pages' words in another language are the longest */
     if (!root()) return;
-    int n = MultiByteToWideChar(65001, 0, utf8, -1, w, 16384);
+    int n = MultiByteToWideChar(65001, 0, utf8, -1, w, (int)(sizeof w / sizeof w[0]));
     if (n <= 0) for (n = 0; n < 16383 && (w[n] = (wchar_t)(unsigned char)utf8[n]); n++) ;
     else n--;
     root()->setProperty(name, QVariant(QString::fromWCharArray((const ushort_t *)w, n)));

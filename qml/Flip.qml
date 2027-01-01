@@ -1,6 +1,6 @@
 import QtQuick 2.0
 
-// a card that is a switch: all of it can be pressed
+// Only the switch changes the value. Leave a gap between the two touch areas.
 Card {
     id: me
     property string name: ""
@@ -10,7 +10,7 @@ Card {
     height: 108
     Rectangle { anchors.fill: parent; radius: parent.radius; color: plane.overTonal; opacity: area.pressed ? 0.08 : 0; Behavior on opacity { NumberAnimation { duration: 140 } } }
     Column {
-        anchors { left: parent.left; leftMargin: 24; right: knob.left; rightMargin: 16; verticalCenter: parent.verticalCenter }
+        anchors { left: parent.left; leftMargin: 54; right: knob.left; rightMargin: 16; verticalCenter: parent.verticalCenter }
         spacing: 2
         Text { width: parent.width; elide: Text.ElideRight; text: plane.tr(me.name); color: plane.ink; font.pixelSize: 27 }
         Text { objectName: me.objectName + "Hint"; visible: text !== ""; width: parent.width; elide: Text.ElideRight; text: plane.tr(me.hint); color: plane.soft; font.pixelSize: 21 }
@@ -25,5 +25,10 @@ Card {
             Behavior on x { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
         }
     }
-    MouseArea { id: area; anchors.fill: parent; onClicked: me.picked(me.now ? 0 : 1) }
+    MouseArea {
+        id: area
+        x: knob.x - 10; width: parent.width - x; height: parent.height
+        onClicked: me.picked(me.now ? 0 : 1)
+    }
+    InfoButton { width: area.x - 12; topic: me.name }
 }

@@ -10,7 +10,7 @@ Card {
     property int hi: 12
     signal picked(int value)
     Column {
-        anchors { left: parent.left; leftMargin: 24; right: steps.left; rightMargin: 16; verticalCenter: parent.verticalCenter }
+        anchors { left: parent.left; leftMargin: 54; right: steps.left; rightMargin: 16; verticalCenter: parent.verticalCenter }
         spacing: 2
         Text { width: parent.width; elide: Text.ElideRight; text: plane.tr(me.name); color: plane.ink; font.pixelSize: 27 }
         Text { width: parent.width; wrapMode: Text.WordWrap; text: plane.tr(me.hint); color: plane.soft; font.pixelSize: 21; visible: me.hint !== "" }
@@ -33,4 +33,5 @@ Card {
             MouseArea { id: up; anchors.fill: parent; onClicked: if (me.now < me.hi) me.picked(me.now + 1) }
         }
     }
+    InfoButton { width: steps.x; topic: me.name }
 }
