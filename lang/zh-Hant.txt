@@ -207,3 +207,12 @@ On = 開
 AA = AA
 How to connect = 如何連線
 Close = 關閉
+
+; CarLife+ (Xiaomi CarWith, OPPO Car+, vivo Jovi InCar, Baidu CarLife+)
+CarLife = CarLife
+CarLife is connected = CarLife 已連線
+Wi-Fi is not ready. = Wi-Fi 尚未就緒。
+The car is not in a Wi-Fi network. Join the phone's hotspot, or put the phone in the car's hotspot. = 車機尚未連上 Wi-Fi。請將車機連上手機的熱點，或將手機連上車機的熱點。
+The phone is on the Wi-Fi, but it does not listen for CarLife. Open CarLife / Car+ / CarWith on the phone and choose the wireless connection to this car. = 手機已連上 Wi-Fi，但未開啟 CarLife 服務。請在手機上開啟 CarLife、Car+ 或 CarWith，並選擇以無線方式連線到本車。
+No phone with CarLife on this Wi-Fi network. Open CarLife / Car+ / CarWith on the phone and choose the wireless connection to this car. = 此 Wi-Fi 網路上找不到支援 CarLife 的手機。請在手機上開啟 CarLife、Car+ 或 CarWith，並選擇以無線方式連線到本車。
+CarLife over Wi-Fi: join the car and the phone to the same Wi-Fi network (the phone's hotspot is easiest), then open CarLife, Car+ or CarWith on the phone and start the connection to this car. = 透過 Wi-Fi 使用 CarLife：讓車機與手機連上同一個 Wi-Fi 網路（最簡單的方式是使用手機熱點），再於手機上開啟 CarLife、Car+ 或 CarWith，開始連線到本車。

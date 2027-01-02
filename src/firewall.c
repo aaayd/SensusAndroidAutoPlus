@@ -39,11 +39,11 @@ int firewall_rule(int incoming, int protocol, int port)
   static const wchar_t name[] = L"AAProdigy";
   static HANDLE engine;                                /* open: the rules below are in force */
   static filter_fn add_rule;
-  static u32 have[8]; static int count;
+  static u32 have[24]; static int count;
   u32 key = (u32)incoming << 30 | (u32)(protocol << 16 | port);
   DWORD e;
   for (int i = 0; i < count; i++) if (have[i] == key) return 0;
-  if (count == 8) return -1;
+  if (count == (int)(sizeof have / sizeof *have)) return -1;
   if (!engine) {
     HANDLE d = dll_load("fwpuclnt.dll");
     open_fn open_it = dll_function(d, "FwpmEngineOpen0");

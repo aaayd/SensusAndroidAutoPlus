@@ -207,3 +207,12 @@ On = Włączone
 AA = AA
 How to connect = Jak połączyć
 Close = Zamknij
+
+; CarLife+ (Xiaomi CarWith, OPPO Car+, vivo Jovi InCar, Baidu CarLife+)
+CarLife = CarLife
+CarLife is connected = CarLife jest połączony
+Wi-Fi is not ready. = Wi-Fi nie jest gotowe.
+The car is not in a Wi-Fi network. Join the phone's hotspot, or put the phone in the car's hotspot. = Samochód nie jest w sieci Wi-Fi. Połącz go z hotspotem telefonu albo ustaw telefon jako hotspot samochodu.
+The phone is on the Wi-Fi, but it does not listen for CarLife. Open CarLife / Car+ / CarWith on the phone and choose the wireless connection to this car. = Telefon jest w sieci Wi-Fi, ale nie nasłuchuje CarLife. Otwórz w nim CarLife, Car+ lub CarWith i wybierz połączenie bezprzewodowe z tym samochodem.
+No phone with CarLife on this Wi-Fi network. Open CarLife / Car+ / CarWith on the phone and choose the wireless connection to this car. = W tej sieci Wi-Fi nie ma telefonu z CarLife. Otwórz w telefonie CarLife, Car+ lub CarWith i wybierz połączenie bezprzewodowe z tym samochodem.
+CarLife over Wi-Fi: join the car and the phone to the same Wi-Fi network (the phone's hotspot is easiest), then open CarLife, Car+ or CarWith on the phone and start the connection to this car. = CarLife przez Wi-Fi: połącz samochód i telefon z tą samą siecią Wi-Fi (najprościej przez hotspot telefonu), potem otwórz w telefonie CarLife, Car+ lub CarWith i rozpocznij połączenie z tym samochodem.

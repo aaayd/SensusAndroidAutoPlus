@@ -92,9 +92,11 @@ typedef struct {
                                                           point instead of being made smaller. Off as it comes: tried in one car, a V60 of 2020 with an IHU 3.2 */
   int plain_protocol;                                  /* 1: version 1.x is said to the phone unless our turn card needs 4.3, as from 3.5.0 to 3.8.22: the phone then has no button for leaving Android Auto on its bar. settings.txt only */
   int calls_quiet;                                     /* 1: no warning that the phone is not in the car's Bluetooth: "do not show again" was chosen, or the setting */
+  char language[16];                                   /* "pl": of the app's texts, see lang.c. "": by itself. settings.txt only */
+  int carlife;                                         /* 1: connect to a phone's CarLife+ / CarWith / Car+ (Wi-Fi) instead of Android Auto */
+  int carlife_nonce;                                   /* 0: "2.0;" + 32 hex digits (Car+, CarWith); 1: "2.0;yyyy-MM-dd-HH-mm-ss" (CarLife) */
   int car_home;                                        /* 1: until the phone's picture comes the small view has the clock and a picture of the car, the user's own from a stick or the drawn one. As it comes */
   int car_file;                                        /* 1 or 2: data\car1.png or car2.png is the user's own picture of the car, 0: there is none. Written by log.c */
-  char language[16];                                   /* "pl": of the app's texts, see lang.c. "": by itself. settings.txt only */
 } settings;
 extern settings g_set;
 void settings_load(void);
@@ -117,6 +119,7 @@ void usb_resumed(void);                                /* the unit has slept: lo
 void usb_wake(void);                                   /* there is something to send */
 enum { PHONE_NONE, PHONE_OURS, PHONE_CARS, PHONE_COMING };
 int usb_phone(void);                                   /* the phone on the cable: none as an accessory, ours, the car's own Android Auto has it, or it is on its way from that one to us */
+int usb_again_take(void);                              /* 1 once: the user has asked for another try */
 
 /* ---- net.c: the same without a cable; firewall.c, permit.cpp: the leave for it ---- */
 int firewall_permit(int port);
@@ -140,7 +143,30 @@ int net_met(void);                                     /* 1: a phone has been in
 void net_session(int with);                            /* the service is told: WITH_... of together.h */
 int net_comes(char *head, int head_cap, char *text, int cap);     /* 1: the service is at it, and this is what the screen says; 2: it is not, and this is why; 3: the same, as the answer to the button */
 
+/* ---- net.c / carlife_session.c: CarLife+ (Xiaomi CarWith, OPPO Car+, vivo Jovi InCar, Baidu CarLife+), Wi-Fi ---- */
+int  cl_net_find(u32 *ip, char *text, int cap);
+u32  cl_net_dial(u32 ip, int port, u32 ms, int *why);
+int  cl_net_recv(u32 s, void *p, int cap);
+int  cl_net_send(u32 s, const void *p, int len, u32 ms);
+void cl_net_close(u32 s);
+int  cl_net_wait(const u32 *s, int n, u32 *ready, int most, u32 ms);
+
+int  cl_run(void);                                    /* one attempt at a CarLife phone: find, connect, run until it ends */
+int  cl_active(void);                                 /* a CarLife session is up or being set up */
+int  cl_touch_in(int kind, int id, int x, int y);     /* x, y in 1/10000 of the picture area on the screen; 1: taken */
+int  cl_key_in(int code);                             /* AA_KEY_*; 1: taken */
+void cl_focus_in(int state, int by_itself);           /* session_audio_focus: AA_FOCUS_*, what the car answered */
+void cl_video_again_in(void);
+void cl_place(int x, int y, int w, int h);            /* where the page shows the picture */
+void cl_stop(void);                                   /* the app leaves */
+void ui_carlife(int stage, int connected, const char *head, const char *detail);
+void ui_carlife_video(int on);
+void ui_carlife_song(const char *title, const char *artist);
+void ui_carlife_playing(int on);
+void session_place(int x, int y, int w, int h, int part);
+
 /* ---- session.c: the protocol core and everything it is connected to ---- */
+void random_bytes(u8 *out, u32 n);
 void session_start(void);                              /* once */
 void session_identity(void);                           /* reads the certificate and key: at the start, and when a stick has brought them */
 int session_ready(void);                               /* 1: they are there and fit together */

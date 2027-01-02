@@ -44,7 +44,7 @@ Item {
         Column {
             id: words
             x: 26; width: parent.width - 52; anchors.verticalCenter: parent.verticalCenter
-            Text { text: "Android Auto"; color: plane.ink; font.pixelSize: 28 }
+            Text { text: plane.carlife ? "CarLife" : "Android Auto"; color: plane.ink; font.pixelSize: 28 }
             Text { objectName: "homeState"; width: parent.width; wrapMode: Text.WordWrap; maximumLineCount: 3; elide: Text.ElideRight; text: me.told ? plane.head + ": " + plane.detail : plane.head; textFormat: Text.PlainText; color: me.bad ? plane.wrong : plane.soft; font.pixelSize: 22 }
         }
         Rectangle { anchors.fill: parent; radius: 26; color: plane.overTonal; opacity: area.pressed ? 0.18 : 0; Behavior on opacity { NumberAnimation { duration: 140 } } }

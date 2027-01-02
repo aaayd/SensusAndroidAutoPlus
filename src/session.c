@@ -91,6 +91,32 @@ void ui_far(char *to, int cap, const ui_state *u)
 
 void ui_video_bad(int bad) { lock_in(&ui_lk); ui.video_bad = bad; lock_out(&ui_lk); }
 
+/* ---- what CarLife (carWith, Car+, CarLife+) puts on the pages; the same ui_state as Android Auto uses ---- */
+void ui_carlife(int stage, int connected, const char *head, const char *detail)
+{
+  lock_in(&ui_lk);
+  static char last[80];                                /* in English, as the log is */
+  int news = !str_eq(last, head);
+  put(last, sizeof last, head);
+  ui.connected = connected;
+  ui.stage = stage;
+  if (stage != AA_RUNNING) { ui.projecting = ui.guiding = ui.playing = ui.exit = ui.exit_angle = ui.lanes[0] = 0; }
+  if (stage < AA_RUNNING) { ui.title[0] = ui.artist[0] = ui.album[0] = 0; }
+  put(ui.head, sizeof ui.head, tr(head));
+  put(ui.detail, sizeof ui.detail, tr(detail ? detail : ""));
+  lock_out(&ui_lk);
+  if (news) LOG("[ui] %s%s%s", head, detail[0] ? ": " : "", detail);
+}
+void ui_carlife_video(int on) { lock_in(&ui_lk); ui.projecting = on; lock_out(&ui_lk); }
+void ui_carlife_song(const char *title, const char *artist)
+{
+  lock_in(&ui_lk);
+  put(ui.title, sizeof ui.title, title ? title : "");
+  put(ui.artist, sizeof ui.artist, artist ? artist : "");
+  lock_out(&ui_lk);
+}
+void ui_carlife_playing(int on) { lock_in(&ui_lk); ui.playing = on; lock_out(&ui_lk); }
+
 static int has(const char *t, const char *what)
 {
   for (; *t; t++) { int i = 0; while (what[i] && t[i] == what[i]) i++; if (!what[i]) return 1; }
@@ -449,30 +475,48 @@ void session_open(int wireless)
 
 void session_feed(const u8 *p, u32 n) { lock_in(&lk); aa_feed(core, p, n); lock_out(&lk); }
 int session_out(u8 *p, int cap) { lock_in(&lk); int n = aa_next_out(core, p, cap); lock_out(&lk); return n; }
-void session_drop(const char *why) { lock_in(&lk); aa_drop(core, why); lock_out(&lk); }
-void session_bye(void) { cluster_stop(); if (!core) return; lock_in(&lk); aa_bye(core); lock_out(&lk); }
+void session_drop(const char *why) { if (!core) return; lock_in(&lk); aa_drop(core, why); lock_out(&lk); }
+void session_bye(void) { cluster_stop(); cl_stop(); if (!core) return; lock_in(&lk); aa_bye(core); lock_out(&lk); }
 int session_crossed(void) { aa_counts c; if (!core) return 0; lock_in(&lk); aa_get_counts(core, &c); lock_out(&lk); return c.foreign != 0; }
 int session_stage(void) { return core ? aa_stage_of(core) : AA_IDLE; }
-void session_video_done(int frames) { if (!core) return; lock_in(&lk); aa_video_done(core, frames); lock_out(&lk); }
+void session_video_done(int frames) { if (cl_active() || !core) return; lock_in(&lk); aa_video_done(core, frames); lock_out(&lk); }
 int session_map_size(int *w, int *h) { int v = __atomic_load_n(&map_pic, __ATOMIC_ACQUIRE); *w = v >> 16; *h = v & 0xFFFF; return v != 0; }
 int session_map_wide(void) { return __atomic_load_n(&map_wide, __ATOMIC_ACQUIRE); }
 void session_map_done(int frames) { lock_in(&lk); aa_map_done(core, frames); lock_out(&lk); }
 void session_map(int on)
 {
-  if (!core) return;
+  if (cl_active() || !core) return;
   if (car_small_display()) on = 0;
   lock_in(&lk);
   if (!map_ours) { aa_map(core, on); map_start(on); }  /* the one on an IHU 3.0: session_tick */
   lock_out(&lk);
 }
-void session_map_again(void) { lock_in(&lk); if (!map_over) aa_map_again(core); lock_out(&lk); }
-void session_map_over(void) { lock_in(&lk); map_over = 1; aa_map(core, 0); lock_out(&lk); }
-void session_audio_focus(int state, int by_itself) { if (state == AA_FOCUS_GAIN) dim_again(); if (!core) return; lock_in(&lk); aa_audio_focus(core, state, by_itself); lock_out(&lk); }
-void session_mic(const short *pcm, int samples) { if (!core) return; lock_in(&lk); aa_mic(core, pcm, samples); lock_out(&lk); }
-void session_driving(int r) { lock_in(&lk); restricted = r; if (core) aa_driving(core, r ? AA_DRIVE_RESTRICTED : AA_DRIVE_FREE); lock_out(&lk); }
+void session_map_again(void) { if (cl_active() || !core) return; lock_in(&lk); if (!map_over) aa_map_again(core); lock_out(&lk); }
+void session_map_over(void) { if (cl_active() || !core) return; lock_in(&lk); map_over = 1; aa_map(core, 0); lock_out(&lk); }
+void session_audio_focus(int state, int by_itself)
+{
+  if (state == AA_FOCUS_GAIN) dim_again();
+  if (cl_active()) { cl_focus_in(state, by_itself); return; }      /* CarLife: pause the phone when the car takes its sound, play again when it comes back */
+  if (!core) return;
+  lock_in(&lk); aa_audio_focus(core, state, by_itself); lock_out(&lk);
+}
+void session_mic(const short *pcm, int samples) { if (cl_active() || !core) return; lock_in(&lk); aa_mic(core, pcm, samples); lock_out(&lk); }
+void session_driving(int r)
+{
+  lock_in(&lk); restricted = r;
+  /* CarLife has no message for "the car drives": the protocol only carries the car's speed on request (0x1800F), see docs/XIAOMI_PROJECTION_RESEARCH.md */
+  if (core) aa_driving(core, r ? AA_DRIVE_RESTRICTED : AA_DRIVE_FREE);
+  lock_out(&lk);
+}
 void session_night(int n) { lock_in(&lk); at_night = n; if (core) aa_night(core, n); lock_out(&lk); }
-void session_location(int lat, int lon) { lock_in(&lk); placed = 1; place_lat = lat; place_lon = lon; if (core) aa_location(core, lat, lon); lock_out(&lk); }
-void session_key(int code) { if (!core) return; sound_user(); lock_in(&lk); aa_key(core, code, 1); aa_key(core, code, 0); lock_out(&lk); }
+void session_location(int lat, int lon) { if (cl_active()) return; lock_in(&lk); placed = 1; place_lat = lat; place_lon = lon; if (core) aa_location(core, lat, lon); lock_out(&lk); }
+void session_key(int code)
+{
+  if (cl_active()) { sound_user(); cl_key_in(code); return; }
+  if (!core) return;      /* no phone: a key is nobody's wish for music, see sound_user */
+  sound_user();
+  lock_in(&lk); aa_key(core, code, 1); aa_key(core, code, 0); lock_out(&lk);
+}
 /* The phone's calls go over the car's Bluetooth. Twenty seconds are given: a phone that is told the car's address connects by itself. Its address stays in this function. */
 int session_calls_missing(void)
 {
@@ -486,10 +530,16 @@ int session_calls_missing(void)
   memset(a, 0, sizeof a);
   return r;
 }
-int session_talking(void) { if (!core) return 0; lock_in(&lk); int r = aa_talking(core); lock_out(&lk); return r; }
-int session_voice(void) { if (!core) return 0; sound_user(); lock_in(&lk); int r = aa_voice(core); lock_out(&lk); return r; }
+int session_talking(void) { if (cl_active() || !core) return 0; lock_in(&lk); int r = aa_talking(core); lock_out(&lk); return r; }
+int session_voice(void) { if (cl_active() || !core) return 0; sound_user(); lock_in(&lk); int r = aa_voice(core); lock_out(&lk); return r; }
+void session_place(int x, int y, int w, int h, int part)
+{
+  if (cl_active()) { cl_place(x, y, w, h); return; }
+  screen_place(x, y, w, h, part);
+}
 void session_screen(int ours)
 {
+  if (cl_active()) return;
   if (!core) return;
   lock_in(&lk);
   if (ours != on_screen) {
@@ -502,6 +552,7 @@ void session_screen(int ours)
 
 void session_part(int p)
 {
+  if (cl_active()) return;
   if (!core) return;
   lock_in(&lk);
   if (p != part) {
@@ -515,6 +566,8 @@ void session_part(int p)
 
 void session_video_again(void)                         /* a decoder that starts anew needs a whole picture: the phone sends one when it gets the screen */
 {
+  if (cl_active()) { cl_video_again_in(); return; }
+  if (!core) return;
   lock_in(&lk);
   if (on_screen) { aa_video_focus(core, 0); aa_video_focus(core, 1); }
   lock_out(&lk);
@@ -557,6 +610,7 @@ static void plain_sound(void)
 
 void session_show(void)                                /* back, after the user has left Android Auto in the phone's menu */
 {
+  if (cl_active() || !core) return;
   LOG("[session] back to Android Auto");
   if (!core) return;
   lock_in(&lk); aa_video_focus(core, 1); lock_out(&lk);
@@ -623,6 +677,7 @@ void session_touch(int kind, int id, int x, int y)
 {
   finger_seen now[FINGERS];
   int n = 0, at = -1;
+  if (cl_active()) { cl_touch_in(kind, id, x, y); return; }
   if (session_stage() != AA_RUNNING) return;
   if (kind == 0) { video_touched(); sound_user(); }
   if (video_plane()) graph30_finger();
@@ -667,6 +722,7 @@ static void pinch_tick(void)
 }
 void session_touch_tick(void)                          /* fifty times a second: a finger that went is told after a moment, see fingers.h */
 {
+  if (cl_active()) return;
   if (core && pinch.step) pinch_tick();
   if (!core || !fingers_down()) return;
   lock_in(&lk);

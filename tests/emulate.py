@@ -21,7 +21,7 @@ import sys
 import time
 
 from PIL import Image
-from unicorn import Uc, UcError, UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_THUMB
+from unicorn import Uc, UcError, UC_ARCH_ARM, UC_HOOK_CODE, UC_HOOK_BLOCK, UC_MODE_THUMB
 from unicorn.arm_const import *
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -201,6 +201,7 @@ class Thread:
 def run(t, result=None):
     global current, stop
     current, stop = t, None
+    t.runs = getattr(t, "runs", 0) + 1                 # how often it was woken
     uc.context_restore(t.ctx)
     if result is not None: set_reg(R[0], result & 0xFFFFFFFF)
     try: uc.emu_start(t.pc, BACK)
@@ -901,7 +902,7 @@ def on_call(_uc, at, _size, _):
     elif n == "FwpmSubLayerAdd0": assert uc.mem_read(arg(1) + 40, 2) == b"\xff\xff"
     elif n == "FwpmFilterAdd0":
         a, c = arg(1), u32(arg(1) + 84)
-        assert (u32(a + 24), u32(a + 80), u32(a + 88)) == (8, 2, 0x1002) and (u32(c + 20), u32(c + 24)) == (1, 6) and (u32(c + 28 + 20), u32(c + 28 + 24)) == (2, 5277), "the rule"
+        assert (u32(a + 24), u32(a + 80), u32(a + 88)) == (8, 2, 0x1002) and (u32(c + 20), u32(c + 24)) == (1, 6) and u32(c + 28 + 20) == 2 and u32(c + 28 + 24) in (5277, 7240, 8240, 9240, 9241, 9242, 9340, 9440), "the rule"      # the phone's port of Android Auto, or the seven of CarLife
         Air.rule = True; w32(arg(3), 9, 0)
     elif n == "?GetInstance@QVICIFStreamCore@@SAPAV1@XZ": r = 0x7000F200
     elif n.startswith("?SetOnEventCallback@QVICIFStreamCore"): assert current is gui; Air.cb = arg(1); r = 1
@@ -1678,7 +1679,7 @@ def story_12():
     check("without it the log names those that are there", "a list of 17348 bytes with 1 programs: HMIMAIN" in the_log(), the_log()[-600:])
     for i, n in enumerate(("HMIMAIN", "TEL", "ANDROIDAUTOX", "DIPO", "ANDROID", "RADIO", "PLAYER", "ANDROIDAUTO", "BT")): program(i, n)
     advance(2500); check("and finds it by its name", "can be heard, program 7 of 9" in the_log(), the_log()[-600:])
-    hold(); check("held without a phone: nothing happens", "[wheel] no phone is connected" in the_log(), the_log()[-600:])
+    hold(); check("held without a phone: nothing happens", "the phone is asked" not in the_log(), the_log()[-600:])
     p = new_phone(); plug(p); check("a phone is connected", session(p), p.stage)
     hold(); check("held: the phone gets one long press of the search key", (p.holds, p.keys) == ([(84, 1)], []), (p.holds, p.keys, the_log()[-600:]))
     p.message(0, 17, pb((1, 1))); advance(100); hold(); check("not again while it listens", len(p.holds) == 1, p.holds)
@@ -4334,7 +4335,14 @@ def story_200():
     def hold(*seen, stays=3):
         for kind, wait in ((0, 800), (1, 600), (2, 300)): key(kind, kind in seen, stays); advance(wait)
         p.message(0, 17, pb((1, 1))); p.message(0, 17, pb((1, 2))); advance(500); n = len(p.holds); p.holds.clear(); return n
-    start(); place(4); advance(5000); p = new_phone(); plug(p); check("a phone is connected", session(p) and "can be heard" in the_log(), p.stage)
+    code = [0]; uc.hook_add(UC_HOOK_BLOCK, lambda uc, at, size, data: code.__setitem__(0, code[0] + size))      # from the start on: put in later it misses what has run already
+    def work(ms=1000):                                   # how often the busiest thread wakes in a second, and how many bytes of code all of them go through in one
+        before, was = {t: getattr(t, "runs", 0) for t in threads}, code[0]; advance(ms)
+        return max(getattr(t, "runs", 0) - before.get(t, 0) for t in threads) * 1000 // ms, (code[0] - was) * 1000 // ms
+    start(); place(4); advance(5000); tell(AA | 1); advance(100); a = work(); tell(AA | 2, 3, 2); advance(100); b = work()
+    check("no phone: the button means nothing, and nothing looks for it all the time", "can be heard" in the_log() and a[0] <= 60, a)
+    check("the button's last word, which stays there, makes no work", b[1] < 1.5 * a[1], (a, b))
+    p = new_phone(); plug(p); check("a phone is connected", session(p), p.stage); a = work(); check("with one the button is looked at every millisecond", a[0] >= 900, a)
     a = [hold(0, 1, 2, stays=ms) for ms in (3, 3, 3, 2, 2, 2)]; check("each hold asks the phone once, though its word stays for 2 or 3 ms only", a == [1] * 6, a)
     a = hold(1, 2); check("the press was not seen: the hold counts", a == 1 and "its press was not seen" in the_log(), a)
     a = hold(1); check("only the hold was seen", a == 1, a)
@@ -4485,6 +4493,15 @@ def story_272(keep=2):
 def story_273():
     """the same with Car audio: Stays on"""
     story_272(1)
+
+
+def story_274():
+    """Phone link: CarLife (PR 65). Without a phone on the Wi-Fi it looks, says so and leaves the cable alone; switched back, Android Auto is as before"""
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("carlife = 1\r\n"); text = lambda: open(os.path.join(DATA, "settings.txt")).read()
+    start(); place(4); advance(6000); check("it looks for a phone with CarLife, and the page knows the choice", "[cl] looking for a phone" in the_log() and props["carlife"] == 1, the_log()[-400:])
+    p = new_phone(); plug(p); advance(4000); check("a phone on the cable is not spoken to", p.stage == 0 or not session(p), p.stage)
+    emit("command(int,int)", 42, 0); advance(40000); check("switched back: kept", "carlife = 0" in text() and props["carlife"] == 0, text()[-200:])
+    unplug(); advance(1500); p = new_phone(); plug(p); check("and Android Auto connects as ever", session(p), p.stage)
 
 
 def story_267():
@@ -5037,7 +5054,7 @@ def story_262():
     check("an exit whose number is not in its place stays English", last()[0] == ("Kreis = rund" if there else "Roundabout") + ", exit 2" and props["distance"] == "Exit 2", (last(), props["distance"]))
     if there: check("the log names what was left out, and settings.txt keeps the choice", the_log().count("[lang] left out") == 2 and "[lang] xx, by settings.txt: there, 256 texts" in the_log(), the_log()[-900:]); emit("command(int,int)", 11, 2); check("  after a change of another", "language = xx-Yy" in open(os.path.join(DATA, "settings.txt")).read())
     else: check("the log says that there is none", "[lang] sv, by the unit: English, 0 texts" in the_log())
-def story_274():
+def story_275():
     """the small view with the clock and the car: the user's own picture of it from a stick, and what is no picture"""
     import zlib
     def png(w, h, c):

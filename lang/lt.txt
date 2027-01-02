@@ -207,3 +207,12 @@ On = Įjungta
 AA = AA
 How to connect = Kaip prisijungti
 Close = Užverti
+
+; CarLife+ (Xiaomi CarWith, OPPO Car+, vivo Jovi InCar, Baidu CarLife+)
+CarLife = CarLife
+CarLife is connected = „CarLife“ prijungta
+Wi-Fi is not ready. = „Wi-Fi“ dar neparengtas.
+The car is not in a Wi-Fi network. Join the phone's hotspot, or put the phone in the car's hotspot. = Automobilis neprijungtas prie „Wi-Fi“ tinklo. Prijunkite jį prie telefono „Wi-Fi“ prieigos arba įjunkite telefono prieigą automobilyje.
+The phone is on the Wi-Fi, but it does not listen for CarLife. Open CarLife / Car+ / CarWith on the phone and choose the wireless connection to this car. = Telefonas yra „Wi-Fi“ tinkle, bet nereaguoja į „CarLife“. Atverkite telefone „CarLife“, „Car+“ arba „CarWith“ ir pasirinkite belaidį ryšį su šiuo automobiliu.
+No phone with CarLife on this Wi-Fi network. Open CarLife / Car+ / CarWith on the phone and choose the wireless connection to this car. = Šiame „Wi-Fi“ tinkle nėra telefono su „CarLife“. Atverkite telefone „CarLife“, „Car+“ arba „CarWith“ ir pasirinkite belaidį ryšį su šiuo automobiliu.
+CarLife over Wi-Fi: join the car and the phone to the same Wi-Fi network (the phone's hotspot is easiest), then open CarLife, Car+ or CarWith on the phone and start the connection to this car. = „CarLife“ per „Wi-Fi“: prijunkite automobilį ir telefoną prie to paties „Wi-Fi“ tinklo (paprasčiausia – telefono „Wi-Fi“ prieiga), tada telefone atverkite „CarLife“, „Car+“ arba „CarWith“ ir pradėkite ryšį su šiuo automobiliu.

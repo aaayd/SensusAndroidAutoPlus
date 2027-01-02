@@ -65,7 +65,7 @@ Item {
     property bool songThere: display > 0 && map === 3 && mapSong > 0
     property bool songNext: false                  // what the warning on a weak unit is about: the song alone
     function pickMaps(on) {
-        if (!on) command(songThere ? 27 : 12, songThere ? 1 : 0);
+        if (!on) command(12, 0);                   // off is the car's own again, whatever it shows there: until 3.8.33 a song below the map stayed, alone, as ours. Music alone is still its own switch
         else if (songThere) {
             command(27, 0);
             if (mapHeld) command(12, 3);           // tried again
@@ -91,6 +91,7 @@ Item {
     property int night0: 0                         // the colours of Android Auto itself, not of these pages
     property int mic: 1
     property int wireless: 1
+    property int carlife: 0                        // 1: CarLife+ (CarWith / Car+ / CarLife+) on Wi-Fi instead of Android Auto
     property string hotspot: ""                   // the address of the car's hotspot, as typed in
     property int byItself: 0                       // 1: the service that lets a phone come over Bluetooth runs
     property int air: 0                            // that service: 0 not in this package, 1 runs, 2 is being started, 3 does not start
@@ -134,7 +135,7 @@ Item {
     property int pages: 0                          // 1: these pages although the phone's picture could be shown, from the small view's gear
 
     signal fullScreenAsked()
-    signal command(int what, int value)            // 1 try again, 2 back to Android Auto, 3 resolution (1280: upright, 720 x 1280), 4 fps, 5 size, 6 colours, 7 microphone, 8 wireless, 9 the decoder all the same, 10 a key, 11 the driver display, 12 its map, 13 the pages instead of the phone's picture, 14 full screen by itself, 15 the size in dpi, 16 how transparent the turn card on the live map is, 26 the song below that map, 32 an IHU 3.0's smoother map, 38 and 33 the hotspot's address in two halves
+    signal command(int what, int value)            // 1 try again, 2 back to Android Auto, 3 resolution (1280: upright, 720 x 1280), 4 fps, 5 size, 6 colours, 7 microphone, 8 wireless, 9 the decoder all the same, 10 a key, 11 the driver display, 12 its map, 13 the pages instead of the phone's picture, 14 full screen by itself, 15 the size in dpi, 16 how transparent the turn card on the live map is, 26 the song below that map, 32 an IHU 3.0's smoother map, 38 and 33 the hotspot's address in two halves, 42 Phone link: Android Auto or CarLife
     signal finger(int kind, int id, int x, int y)  // 0 down, 1 up, 2 moved, 3 that was all of a move; 1/10000 of the picture
 
     property bool full: layoutState === 4
@@ -251,7 +252,7 @@ Item {
                 y: (parent.height - height) / 2
                 Text { width: parent.width - (tileSound.visible ? 104 : 0); elide: Text.ElideRight; wrapMode: Text.WordWrap; maximumLineCount: 2; font.pixelSize: 34; textFormat: Text.PlainText
                        color: plane.stage === 8 ? plane.wrong : tile.live ? plane.good : plane.ink
-                       text: tile.live ? "Android Auto" : plane.lacking ? plane.tr("One thing is missing") : plane.head }
+                       text: tile.live ? (plane.carlife ? "CarLife" : "Android Auto") : plane.lacking ? plane.tr("One thing is missing") : plane.head }
                 Text { width: parent.width - (tileSound.visible ? 104 : 0); visible: text !== ""; wrapMode: Text.WordWrap; maximumLineCount: tileSound.visible ? 2 : 5; elide: Text.ElideRight; font.pixelSize: text.length > 90 ? 22 : 24; color: plane.soft; textFormat: Text.PlainText
                        text: tile.live ? plane.tr("Tap to open it") : plane.lacking ? plane.tr("Tap to see what") : plane.detail }
                 Item { width: 1; height: 8; visible: tileSound.visible }
@@ -263,7 +264,7 @@ Item {
                     property real part: (width - 8) / 2
                     Rectangle { x: plane.carAudio === 1 ? 4 + tileSound.part : 4; y: 4; width: tileSound.part; height: 52; radius: 26; color: plane.chosen; Behavior on x { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } } }
                     Repeater {
-                        model: ["Car audio", "AA"]
+                        model: plane.carlife ? ["Car audio", "CarLife"] : ["Car audio", "AA"]
                         Item {
                             x: 4 + index * tileSound.part; y: 4; width: tileSound.part; height: 52
                             property bool mine: (plane.carAudio === 1) === (index === 1)
@@ -299,7 +300,7 @@ Item {
             property bool song: live && plane.songTitle !== "" && plane.videoBad === 0
             property int steps: live ? 7 : plane.connected ? Math.max(plane.got, 1) : 0
             property bool under: plane.connected > 0 && plane.stage < 6
-            property bool back: live && (plane.projecting === 0 || plane.pages === 1) && plane.videoBad === 0      // there is a picture to go back to
+            property bool back: live && !plane.carlife && (plane.projecting === 0 || plane.pages === 1) && plane.videoBad === 0      // there is a picture to go back to
             Item {
                 visible: !plane.lacking
                 anchors.fill: parent
@@ -332,7 +333,7 @@ Item {
                         objectName: "homeHead"
                         anchors.horizontalCenter: parent.horizontalCenter
                         width: 640; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight; textFormat: Text.PlainText
-                        text: plane.videoBad ? plane.tr("Connected, but there is no picture") : status.live ? plane.tr("Android Auto is connected") : plane.head
+                        text: plane.videoBad ? plane.tr("Connected, but there is no picture") : status.live ? (plane.carlife ? plane.tr("CarLife is connected") : plane.tr("Android Auto is connected")) : plane.head
                         color: status.bad ? plane.wrong : status.live ? plane.good : plane.ink; font.pixelSize: 38
                         onTextChanged: turned.restart()      // what is new is seen to be new
                         NumberAnimation { id: turned; target: headline; property: "opacity"; from: 0.25; to: 1; duration: 260; easing.type: Easing.OutCubic }
@@ -365,7 +366,7 @@ Item {
                             width: 484; height: 64; radius: 32; color: plane.card
                             Rectangle { x: plane.carAudio === 1 ? 244 : 4; y: 4; width: 236; height: 56; radius: 28; color: plane.chosen; Behavior on x { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } } }
                             Repeater {
-                                model: ["Car audio", "AA"]
+                                model: plane.carlife ? ["Car audio", "CarLife"] : ["Car audio", "AA"]
                                 Item {
                                     x: 4 + index * 240; y: 4; width: 236; height: 56
                                     property bool mine: (plane.carAudio === 1) === (index === 1)
@@ -444,9 +445,9 @@ Item {
             width: parent.width; spacing: 12
             Item {
                 width: parent.width; height: 60
-                Text { anchors.verticalCenter: parent.verticalCenter; width: parent.width - 172 - (plane.stage === 6 && plane.videoBad === 0 ? 342 : 0); fontSizeMode: Text.HorizontalFit; minimumPixelSize: 26; text: plane.tr("Settings"); color: plane.ink; font.pixelSize: 38 }
-                Press { visible: plane.stage === 6 && plane.videoBad === 0; anchors.right: parent.right; width: 330; height: 60; strong: true; label: "Open Android Auto"; onHit: plane.openPhone() }
-                Press { objectName: "advancedOpen"; anchors.right: parent.right; anchors.rightMargin: plane.stage === 6 && plane.videoBad === 0 ? 342 : 0; width: 160; height: 60; label: "Advanced"; onHit: plane.advanced = true }
+                Text { anchors.verticalCenter: parent.verticalCenter; width: parent.width - 172 - (!plane.carlife && plane.stage === 6 && plane.videoBad === 0 ? 342 : 0); fontSizeMode: Text.HorizontalFit; minimumPixelSize: 26; text: plane.tr("Settings"); color: plane.ink; font.pixelSize: 38 }
+                Press { visible: !plane.carlife && plane.stage === 6 && plane.videoBad === 0; anchors.right: parent.right; width: 330; height: 60; strong: true; label: "Open Android Auto"; onHit: plane.openPhone() }
+                Press { objectName: "advancedOpen"; anchors.right: parent.right; anchors.rightMargin: !plane.carlife && plane.stage === 6 && plane.videoBad === 0 ? 342 : 0; width: 160; height: 60; label: "Advanced"; onHit: plane.advanced = true }
             }
             Rectangle {                            // which display the settings below are for
                 width: parent.width; height: 68; radius: 34; color: plane.card
@@ -569,8 +570,10 @@ Item {
                 id: words
                 x: 28; y: 28; width: parent.width - 56; spacing: 24
                 Text { width: parent.width; color: plane.ink; font.pixelSize: 34; text: plane.asking === 4 ? plane.tr("How to connect") : plane.asking === 1 ? plane.tr("Size in dpi") : plane.asking === 3 ? plane.tr("This head unit lacks power") : plane.tr("Reconnect the phone?") }
+                Choice { objectName: "phoneLink"; visible: plane.asking === 4; width: 496; height: 64; values: [0, 1]; texts: ["Android Auto", "CarLife"]; now: plane.carlife; onPicked: plane.command(42, value) }      // which phone link: here, as neither page of settings has room for another line
                 Text { objectName: "homeWays"; visible: plane.asking === 4; width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 24; lineHeight: 1.15; textFormat: Text.PlainText
-                       text: (plane.wireless && plane.byItself ? "By cable: plug the phone in and unlock it." : plane.tr("By cable: plug the phone in and unlock it. It does not matter if it is plugged in already. While this app is open, the car's own Android Auto leaves the phone alone."))
+                       text: plane.carlife ? plane.tr("CarLife over Wi-Fi: join the car and the phone to the same Wi-Fi network (the phone's hotspot is easiest), then open CarLife, Car+ or CarWith on the phone and start the connection to this car.")
+                           : (plane.wireless && plane.byItself ? "By cable: plug the phone in and unlock it." : plane.tr("By cable: plug the phone in and unlock it. It does not matter if it is plugged in already. While this app is open, the car's own Android Auto leaves the phone alone."))
                            + (!plane.wireless ? "" : plane.byItself ? "\n\nWithout a cable: pair the phone with the car's Bluetooth, leave its Wi-Fi on and turn on its Bluetooth tethering. The car's internet connection must be Bluetooth." : plane.air === 3 ? "\n\nWithout a cable: that part of the app does not start. In Homebrew, remove Android Auto+, restart the car's screen and install it again." : plane.air ? "\n\nWithout a cable: that part of the app does not run yet. It is being started, which can take half a minute." : "\n\n" + plane.tr("By Wi-Fi: join the car to the phone's hotspot. In Android Auto's settings on the phone, tap Version ten times for the developer mode, then menu: Start head unit server.")) }
                 Text { visible: plane.asking !== 4; width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 25
                        text: plane.asking === 1 ? plane.tr("Higher is larger. Normal is %d.").replace("%d", plane.dpiNormal)

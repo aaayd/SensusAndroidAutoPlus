@@ -29,6 +29,18 @@ You need a Sensus **IHU 3.0, 3.1 or 3.2** that has the car's own Android Auto, a
 **By Wi-Fi:** let the car join the phone's hotspot, tap *Start head unit server* in the phone's Android Auto settings, and open Android Auto+. That menu item
 has to be [unlocked once](docs/DETAILS.md#wi-fi-once-on-the-phone).
 
+## CarLife phone link (Xiaomi CarWith, Baidu CarLife+)
+
+On a phone without Google services, or where Android Auto is not available, the app can talk to a phone's CarLife instead: Xiaomi CarWith, OPPO Car+, vivo Jovi InCar or Baidu CarLife+. This is a second protocol beside Android Auto, written from scratch for this unit (`core/carlife.c`, `src/carlife_session.c`); Android Auto itself is unchanged.
+
+1. On the app's first page, tap **How to connect** and choose **CarLife** there.
+2. Put the car and the phone in the same Wi-Fi network: the car joins the phone's hotspot, or the phone joins the car's. The phone's hotspot is the usual way.
+3. On the phone open CarLife+ (or the CarLife plugin in CarWith) and start the wireless connection to this car. The head unit looks for port 7240 on the network, then connects to the seven CarLife ports.
+
+What works: picture, touch, the car's keys, music and directions, and the song title and artist on the driver display. It has been tried in a car with a **Xiaomi phone (CarWith) and a Volvo V60 T5 of 2020**; other phones, CarWith versions and cars have not been verified.
+
+Limits: CarLife sends a single video stream, so the driver display shows the song title and artist only, without a map or turn card (that would need a different driver-display pipeline). An upright 768x1024 picture needs the phone to lay itself out upright: CarWith has a portrait switch for the car; Baidu CarLife+ does not. CarLife has no message for "the car is driving", so the phone is not told; the car's speed is only reported on request (`0x1800F`), which this app does not send.
+
 Settings, logs, the certificate and building it yourself: [docs/DETAILS.md](docs/DETAILS.md).
 
 ## Thank you
@@ -42,5 +54,6 @@ A big thank you to **Joker**, for his IHU 3.0 and 3.1 implementation and for bri
 - [OpenIHU](https://github.com/x119/OpenIHU) by X119 and [sensus-sdk](https://github.com/sls13n/sensus-sdk) by sls13n
 - [FFmpeg](https://ffmpeg.org) by its developers: the decoder of the map, and the tables for the music
 - [BearSSL](https://bearssl.org) by Thomas Pornin, and Google's [Material Symbols](https://github.com/google/material-design-icons)
+- [carone](https://github.com/taksssss/carone) by taksssss and [QPlay](https://github.com/deku772/QPlay) by deku772: the CarLife message numbers and handshake order were read from them, no code of theirs is used
 
 Everything in full, with licences: [THIRD-PARTY.md](THIRD-PARTY.md). Android Auto+ is under the [GPL 3.0](LICENSE).
