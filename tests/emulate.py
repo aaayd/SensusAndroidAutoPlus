@@ -3323,7 +3323,7 @@ def story_152():
     t = steps(7, lane(-9), lane(1)); check("a turn back to the right, where one drives on the left", (t["lanes"], t["open"][:2], t["left"]) == (2, [16, 1], 1), t)
     t = steps(7, lane(-4, -1), lane(1)); check("two arrows to follow in one lane, which the car cannot draw: no lanes", t["arrow"] and t["lanes"] == 0 and not any(t["open"]), t); t = steps(7, lane(-4), lane(0)); check("a lane that is not known: no lanes", t["lanes"] == 0, t)
     p.message(9, 0x8004, pb((1, "Stra\u00dfe " + "\u0416" * 100), (2, 1), (3, 4))); advance(500); t = Hud.turn(); check("a long name in other letters is cut at its room", len(t["road"]) == 63 and t["road"].startswith("Stra\u00dfe \u0416") and len(t["line"]) <= 127, t)
-    p.message(9, 0x8003, pb((1, 2))); advance(500); check("the route ends: nothing any more", Hud.turn()["active"] == 0)
+    p.message(9, 0x8003, pb((1, 2))); advance(3500); check("the route ends: nothing any more", Hud.turn()["active"] == 0)
     p.message(9, 0x8004, pb((1, "Z"), (2, 2), (3, 4))); advance(500); a = Hud.turn()["active"]; emit("command(int,int)", 29, 0); advance(500); check("switched off while it guides: nothing any more", a == 1 and Hud.turn()["active"] == 0 and u32(Hud.at) == 0x48554432)
     emit("command(int,int)", 29, 1); advance(500); check("and on again: there at once, by the same helper", Hud.turn()["active"] == 1 and len(Hud.loads) == 1)
     unplug(); advance(3000); check("the cable is pulled: nothing any more", Hud.turn()["active"] == 0); check("no street is in the log", not any(x in the_log() for x in ("Main Street", "350 m Main")))
@@ -3379,6 +3379,35 @@ def story_208():
 def story_209():
     """the head-up display: the car's object is not called, and there is no queue"""
     hud_of("quiet", moves=False, has_queue=False); advance(9000); check("said so, and left alone from then on", len(Hud.loads) == 1 and not Hud.runs and hud_mark() and "nothing is heard of the helper" in the_log() and props["projecting"] == 1, the_log()[-500:]); unplug(); advance(2500)
+
+
+def story_285():
+    """the head-up display: the phone looks for another way. It stops guiding for a moment and names the start of a route before it names the turn again"""
+    hud_on(); Hud.kind = 2; start(); place(4); every.append(Hud.live); p = new_phone(); plug(p); check("a picture", session(p)); seen = []; every.append(lambda: Hud.runs and seen.append((Hud.turn()["active"], Hud.turn()["direction"], Hud.turn()["turn"])))
+    step = lambda what, road, m: (p.message(9, 0x8003, pb((1, 1))), p.message(9, 0x8006, pb((1, pb((1, pb((1, what))), (2, pb((1, road))))))), p.message(9, 0x8007, pb((1, pb((1, pb((1, m), (2, str(m)), (3, 1))), (2, 9))))))
+    stops = lambda ms: (p.message(9, 0x8003, pb((1, 2))), advance(ms))
+    step(1, "Head north", 0); advance(4000); t = Hud.turn(); check("a route begins: its start is shown", (t["active"], t["symbol"], t["direction"], t["road"]) == (1, 1, 0, "Head north"), t)
+    step(7, "Main Street", 350); advance(1000); t = Hud.turn(); left = (1, 6, t["turn"]); check("left", (t["active"], t["direction"], t["far"]) == (1, 6, "350 m"), t)
+    for off, begins in ((300, 2000), (2600, 1900)):       # as in the logs of a car: 0.1 to 3 s, and then 1.4 to 2 s
+        seen.clear(); stops(off); step(1, "Head north", 0); advance(begins); step(7, "Main Street", 300); advance(1000); t = Hud.turn()
+        check("away for %d ms, the start of a route for %d ms, and left again: it is the same turn all the time" % (off, begins), set(seen) == {left} and t["far"] == "300 m", (set(seen), t))
+    stops(300); step(8, "High Street", 500); advance(500); t = Hud.turn(); check("another turn is there at once", (t["direction"], t["road"]) == (2, "High Street") and t["turn"] != left[2], t)
+    step(1, "Head south", 0); advance(2000); check("the start of a route alone: the turn stays", Hud.turn()["road"] == "High Street"); advance(1500); check("for three seconds", Hud.turn()["road"] == "Head south", Hud.turn())
+    step(8, "High Street", 500); advance(500); stops(2500); check("it does not guide: the turn is still there", Hud.turn()["active"] == 1); advance(1000); check("for three seconds", Hud.turn()["active"] == 0)
+    step(1, "Head north", 0); advance(500); check("then the start of a route is shown at once", Hud.turn()["active"] == 1 and Hud.turn()["road"] == "Head north", Hud.turn())
+    step(7, "Main Street", 350); advance(500); stops(300); emit("command(int,int)", 29, 0); advance(500); check("switched off in a pause: away at once", Hud.turn()["active"] == 0); emit("command(int,int)", 29, 1); advance(500); check("and on again: nothing old", Hud.turn()["active"] == 0)
+    step(7, "Main Street", 350); advance(500); check("a turn", Hud.turn()["active"] == 1); stops(300); unplug(); advance(700); check("the cable is pulled in a pause: away at once", Hud.turn()["active"] == 0); advance(2000)
+
+
+def story_286():
+    """the head-up display gave up in this run: switched off and on again, it is tried once more, without a restart of the app"""
+    text = "nothing is heard of the helper"; again = lambda: (emit("command(int,int)", 29, 0), advance(500), emit("command(int,int)", 29, 1))
+    hud_of("quiet", moves=False, has_queue=False); advance(9000); check("the helper never begins: given up, and a mark", len(Hud.loads) == 1 and hud_mark() and the_log().count(text) == 1, the_log()[-500:]); advance(10000); check("it is not tried again by itself", len(Hud.loads) == 1)
+    Hud.has_queue = True; again(); advance(300); Hud.moves = True; advance(4000); check("chosen anew: loaded once more, and there", len(Hud.loads) == 2 and Hud.runs and Hud.all_through and Hud.turn()["active"] == 1, (Hud.loads, the_log()[-700:])); advance(7000); check("no mark stays", not hud_mark())
+    again(); advance(3000); check("off and on while all is well: the same helper", len(Hud.loads) == 2 and Hud.turn()["active"] == 1, Hud.loads)
+    Hud.state = 4; w32(Hud.at + 28, 0xC0000005, 0x1234); advance(1000); check("a fault in the helper: given up, and a mark", hud_mark() and the_log().count("a fault in the helper, caught") == 1)
+    again(); advance(5000); check("chosen anew: that helper stays as it is, and no second one is put beside it", len(Hud.loads) == 2 and hud_mark() and the_log().count("a fault in the helper, caught") == 2 and Hud.turn()["active"] == 0, (Hud.loads, the_log()[-700:]))
+    unplug(); advance(2500)
 
 
 def story_155():

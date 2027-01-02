@@ -495,7 +495,7 @@ private:
     dim_cover_file(cover, sizeof cover);
     if (!same(cover, cover_said)) { set("cover", cover); memcpy(cover_said, cover, sizeof cover); }
     if (u.sign != said.sign) set("sign", u.sign);
-    if (u.guiding != said.guiding) set("guiding", u.guiding);
+    if (u.guiding != said.guiding) set("guiding", u.guiding != 0);
     {
       if (!u.projecting) warn_gone = 0;                /* the next phone is told anew */
       int w = !g_set.calls_quiet && !warn_gone && u.projecting && session_calls_missing();

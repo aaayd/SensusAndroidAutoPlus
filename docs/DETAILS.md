@@ -185,6 +185,9 @@ It works by putting a small library of ours, `AAProdigyHud.dll`, into the memory
 - The library is loaded only when the phone guides for the first time, and it calls the car's functions only if the program is, byte for byte, one of the two that are known. With any other software version it does nothing.
 - If the app ends or falls silent, the turn is taken away after about three seconds. A fault inside the library is caught, and it then does nothing until the unit is restarted.
 - If the unit or the app stops while the library is being started, the file `hud.try` stays in the data folder, and the next run leaves it alone until the setting is chosen anew.
+- If it has given up, switching the setting off and on tries it once more, without a restart. A library that runs already is not loaded a second time.
+
+A phone that looks for another way stops guiding for a moment (0.1 to 4 s in the logs of one car) and then names the start of a route for a second or two before it names the turn again. The turn of before stays on the displays meanwhile, at most three seconds for each of the two.
 
 Switching it off takes the turn away at once; the library itself stays in memory, idle, until the unit restarts. A roundabout has an arrow only when the phone gives its exit angle. While the car's own navigation guides too, both write to the same place, so use one of them.
 In the [log](#logs) look for `[hud]`: it says whether the car has a head-up display, whether the software was recognised, and what went wrong.

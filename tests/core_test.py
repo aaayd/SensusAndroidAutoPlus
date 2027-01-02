@@ -348,6 +348,7 @@ def main():
     p.message(9, 0x8006, pb((1, step(8, "Turn right onto High Street", "High Street")), (1, step(39, "Arrive", "")), (2, pb((1, "Home")))))
     p.message(9, 0x8007, pb((1, pb((1, pb((1, 350), (2, "350"), (3, 1))), (2, 30))), (3, pb((1, "Main Street"))))); p.message(9, 0x8006, pb((1, step(34, "", "Ring Road")))); talk(u, p)
     check("and the new way", ev() == [(TURN, 3, 1, "Turn right onto High Street"), (DISTANCE, 0, 0, "350 m"), (TURN, 14, 1, "Ring Road")], ev())
+    u.events.clear(); p.message(9, 0x8006, pb((1, step(1, "Head north", "")))); p.message(9, 0x8004, pb((1, "Head north"), (3, 1))); talk(u, p); check("the start of a route is no turn", ev() == [(TURN, 1, 2, "Head north")] * 2, ev())
     LANES = 12; lane = lambda *d: (3, pb(*((1, pb(*(((1, s),) + (((2, 1),) if on else ())))) for s, on in d)))
     ahead = lambda *l: p.message(9, 0x8006, pb((1, pb((1, pb((1, 8))), (2, pb((1, "High Street"))), *l)), (1, pb((1, pb((1, 7))), lane((4, 1))))))
     u.events.clear(); ahead(lane((4, 0)), lane((1, 0), (5, 1)), lane((5, 1))); ahead(lane((4, 0)), lane((1, 0), (5, 1)), lane((5, 1))); ahead(); talk(u, p)

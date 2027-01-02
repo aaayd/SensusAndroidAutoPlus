@@ -34,7 +34,12 @@ void hud_check(void)                                   /* at the start, as guide
   hold = 1;
   LOGE("[hud] the last run ended badly with the head-up display: it is left alone until the setting is chosen anew");
 }
-void hud_dare(void) { if (hold) { mark(0); hold = 0; } }
+void hud_dare(void)                                    /* chosen anew: one more try, also if this run has given up already */
+{
+  int given_up = 2;
+  if (hold) { mark(0); hold = 0; }
+  __atomic_compare_exchange_n(&state, &given_up, 0, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+}
 
 /* ---- a turn in the car's numbers: what DIMManager's own tables make of them is an arrow of the car's. 0: there is no arrow, only words ---- */
 static int hud_sign(hud_turn *t, int sign, int angle)
@@ -135,6 +140,18 @@ static void turn_of(hud_turn *t, const ui_state *u)
   fmt(s + o, (int)sizeof s - o, "%s%s%s%s", o && u->distance[0] ? " " : "", u->distance, (o || u->distance[0]) && u->turn[0] ? " " : "", u->turn);
   wide(t->line, 128, s);
   if (!number || memcmp(&t->arrow, &was.arrow, offsetof(hud_turn, label) - offsetof(hud_turn, arrow))) { number++; t->turn = number; memcpy(&was, t, sizeof was); }
+}
+
+/* A phone that looks for another way says for a moment that it does not guide, and then names the start of a route for a second or two before it names the turn
+ * again. The turn of before stays for that long: taken away, it would have to be drawn anew. 1: it is to stay */
+enum { PAUSE = 3000 };                                 /* ms, for each of the two */
+static int only_a_pause(const ui_state *u, u32 now)
+{
+  static int guiding, turn;                            /* turn: a turn is told, and not only the start of a route */
+  static u32 since;
+  if (u->guiding != guiding) { guiding = u->guiding; since = now; }
+  turn = g_set.hud_guidance && !closing && u->stage == AA_RUNNING && (guiding == 1 || (turn && now - since < PAUSE));
+  return turn && guiding != 1;
 }
 
 static void tell(const hud_turn *t)
@@ -494,8 +511,10 @@ static int trig_once(void)                             /* 1 if DIMManager dispat
 static int load_it(void)
 {
   DWORD n = 0;
-  HANDLE map = CreateFileMappingW(INVALID_HANDLE_VALUE, 0, 4 /* PAGE_READWRITE */, 0, HUD_SHARE_SIZE, HUD_SHARE);
-  share = map ? MapViewOfFile(map, 6 /* read and write */, 0, 0, 0) : 0;
+  if (!share) {                                        /* it stays from an earlier try */
+    HANDLE map = CreateFileMappingW(INVALID_HANDLE_VALUE, 0, 4 /* PAGE_READWRITE */, 0, HUD_SHARE_SIZE, HUD_SHARE);
+    share = map ? MapViewOfFile(map, 6 /* read and write */, 0, 0, 0) : 0;
+  }
   if (!share) { LOGE("[hud] no memory to share, error %u", GetLastError()); return 0; }
   if (share->magic == HUD_MAGIC && alive()) {          /* from an earlier run of the app */
     if (share->helper != HUD_HELPER) { LOGE("[hud] the helper of another version (%u) is in the car's DIMManager until the unit restarts: nothing is shown before that", share->helper); return 0; }
@@ -557,9 +576,10 @@ static DWORD hud_thread(void *unused)
       if (!load_it()) { leave(0); return 0; }
       loaded = 1; since = GetTickCount(); beat = share->beat;
     }
-    turn_of(&t, &u);
+    u32 now = GetTickCount();
+    if (!only_a_pause(&u, now)) turn_of(&t, &u);
     tell(&t);
-    u32 s = share->state, now = GetTickCount();
+    u32 s = share->state;
     if (s != before) {
       before = s;
       if (s == HUD_READY) LOG("[hud] the helper works, on DIMManager's own thread");
