@@ -75,7 +75,10 @@ static int parse(const char *t, u32 *ip)               /* "1.2.3.4", in the orde
   return out != 0;
 }
 
-/* the gateways of the networks the unit is in; what they are goes to the log whenever it changes */
+/* the gateways of the networks the unit is in; what they are goes to the log whenever it changes. Not that of the phone's internet over Bluetooth: its head unit server answers there too, but
+ * at 0.1 MB/s, so with three pictures a second and more than a second behind (seen in a car, for a whole drive). `blue`: that address, 0: there is none */
+static u32 blue;
+static int by_bluetooth(const char *text) { for (int i = 0; i < 124 && text[i]; i++) if (!memcmp(text + i, "BTCENDIS", 8)) return 1; return 0; }      /* as in service/wireless.c */
 static int gateways(u32 *ip, int most)
 {
   static u8 b[16384];
@@ -84,14 +87,16 @@ static int gateways(u32 *ip, int most)
   int count = 0;
   u32 sum = 1;
   if (!n.adapters || n.adapters(b, &size)) return 0;
+  blue = 0;
   for (int pass = 0; pass < 2; pass++) {
     int left = 24;
     for (const u8 *a = b; a && left--; a = *(u8 *const *)(const void *)a) {     /* IP_ADAPTER_INFO */
       const char *own = (const char *)a + 0x1B0, *gate = (const char *)a + 0x1D8;
+      int bt = by_bluetooth((const char *)a + 0x10C);
       u32 g = 0, o = 0;
       parse(own, &o); parse(gate, &g);
-      if (!pass) { sum = sum * 31 + o * 7 + g; if (g && o && count < most) ip[count++] = g; }
-      else LOG("[net]   kind %u, address %s, gateway %s", *(const u32 *)(const void *)(a + 0x1A0), o ? "yes" : "none", g ? "yes" : "none");     /* no addresses and no names in the log */
+      if (!pass) { sum = sum * 31 + o * 7 + g; if (g && o && bt) blue = g; else if (g && o && count < most) ip[count++] = g; }
+      else LOG("[net]   kind %u, address %s, gateway %s%s", *(const u32 *)(const void *)(a + 0x1A0), o ? "yes" : "none", g ? "yes" : "none", bt ? ", over Bluetooth: too slow for pictures, no phone is looked for there" : "");     /* no addresses and no names in the log */
     }
     if (sum == seen) break;
     seen = sum;
@@ -228,8 +233,8 @@ int net_find(char *text, int cap)
       traced = 1; traced_at = GetTickCount();
       if (disc_ip && disc_ip != was) LOG("[net] the phone sits past the module; found it two hops out");
     }
-    count = add_ip(ip, count, room, disc_ip);
-    for (int k = 0; k < (int)(sizeof known_phone / sizeof *known_phone); k++) { u32 c; if (parse(known_phone[k], &c)) guesses = add_ip(guess, guesses, 10, c); }
+    if (disc_ip != blue) count = add_ip(ip, count, room, disc_ip);
+    for (int k = 0; k < (int)(sizeof known_phone / sizeof *known_phone); k++) { u32 c; if (parse(known_phone[k], &c) && c != blue) guesses = add_ip(guess, guesses, 10, c); }      /* 192.168.44.1 is also what Android takes for itself over Bluetooth */
   }
   for (int i = 0; i < gw; i++) if (!is_internal(gate[i])) count = add_ip(ip, count, room, gate[i]); else guesses = add_ip(guess, guesses, 10, gate[i]);     /* a phone that is the gateway; or the module */
   sure = count;

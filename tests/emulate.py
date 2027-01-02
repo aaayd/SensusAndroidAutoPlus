@@ -368,6 +368,7 @@ class Air:                                             # the Wi-Fi network: what
     rule, wants, registered, urls = False, None, "", []    # the rule in the firewall; what has to be registered; what is
     server_ip = ""                                     # the address that answers when it is not the gateway (a module in between)
     ok = False
+    blue, asked = "", set()                            # the phone's address in its internet over Bluetooth, which is a network beside the other; which addresses were tried
     hop2 = ""                                          # what a time-to-live-2 echo finds (the phone behind the module); "" = no reply
 
 
@@ -731,11 +732,11 @@ def on_call(_uc, at, _size, _):
     elif n == "closesocket": assert arg(0) != 0xFFFFFFFF; Air.open = False
     elif n == "GetAdaptersInfo":
         a = arg(0); assert u32(arg(1)) >= 0x500; uc.mem_write(a, b"\0" * 0x500); w32(a, a + 0x280)
-        for at_, ip, gw in ((a, "169.254.1.2", "0.0.0.0"), (a + 0x280, "192.168.43.77" if Air.gateway else "0.0.0.0", Air.gateway or "0.0.0.0")):
-            uc.mem_write(at_ + 0x10C, b"WLAN1"); uc.mem_write(at_ + 0x1B0, ip.encode()); uc.mem_write(at_ + 0x1D8, gw.encode()); w32(at_ + 0x1A0, 71)
+        for at_, ip, gw in ((a, "192.168.44.77" if Air.blue else "169.254.1.2", Air.blue or "0.0.0.0"), (a + 0x280, "192.168.43.77" if Air.gateway else "0.0.0.0", Air.gateway or "0.0.0.0")):
+            uc.mem_write(at_ + 0x10C, b"the unit's BTCENDIS1" if Air.blue and at_ == a else b"WLAN1"); uc.mem_write(at_ + 0x1B0, ip.encode()); uc.mem_write(at_ + 0x1D8, gw.encode()); w32(at_ + 0x1A0, 71)
     elif n == "connect":
         fam, port, *ip = struct.unpack(">HH4B", uc.mem_read(arg(1), 8)); Air.tried += 1; assert fam == 0x200 and port == 5277
-        Air.ok = ".".join(map(str, ip)) == (Air.server_ip or Air.gateway) and Air.server
+        to = ".".join(map(str, ip)); Air.asked.add(to); Air.ok = to in (Air.server_ip or Air.gateway, Air.blue) and Air.server
         need = Air.wants is None or Air.registered == Air.wants
         Air.ok = Air.ok and need and Air.rule and not Air.blocked
         r = 0xFFFFFFFF; Air.error = 10035 if need and Air.rule and not Air.blocked else 10013
@@ -5054,6 +5055,15 @@ def story_262():
     check("an exit whose number is not in its place stays English", last()[0] == ("Kreis = rund" if there else "Roundabout") + ", exit 2" and props["distance"] == "Exit 2", (last(), props["distance"]))
     if there: check("the log names what was left out, and settings.txt keeps the choice", the_log().count("[lang] left out") == 2 and "[lang] xx, by settings.txt: there, 256 texts" in the_log(), the_log()[-900:]); emit("command(int,int)", 11, 2); check("  after a change of another", "language = xx-Yy" in open(os.path.join(DATA, "settings.txt")).read())
     else: check("the log says that there is none", "[lang] sv, by the unit: English, 0 texts" in the_log())
+
+
+def story_281():
+    """the car has its internet from the phone over Bluetooth, and the phone's head unit server is on: it answers there, far too slowly for pictures. It is not taken; the cable is, and a hotspot"""
+    Air.blue, Air.server = "192.168.44.1", True; start(); place(4); advance(15000)
+    check("over Bluetooth it is left alone, and the page says what to do", not Air.asked and not Air.open and "Wi-Fi hotspot" in props["detail"], (Air.asked, props["detail"])); check("the log says why, once", the_log().count("over Bluetooth: too slow") == 1)
+    p = new_phone(); plug(p); check("the cable, as ever", until(lambda: Usb.connected, 6500) and session(p) and not Air.asked); advance(2000); unplug(); advance(16000); check("it goes from the cable: still not over Bluetooth", not Air.asked and not Air.open, (Air.asked, props["detail"]))
+    Air.gateway, Air.server_ip = "198.18.32.1", "10.60.134.80"; advance(30000); check("beside it the car's own module: what is usual for a phone is tried, but not that one", "192.168.43.1" in Air.asked and "192.168.44.1" not in Air.asked and not Air.open, Air.asked)
+    Air.gateway, Air.server_ip = "192.168.43.1", ""; check("the phone's hotspot: at once", until(lambda: Air.open, 9000) and session(Air.phone) and "192.168.44.1" not in Air.asked, Air.asked)
 
 
 try:
