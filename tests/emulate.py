@@ -2496,6 +2496,21 @@ def story_26():
     check("the log says so", "it is not sent one again" in the_log())
 
 
+def story_360():
+    """a phone that takes a new layout well, and is unplugged right after one a few times, goes on being asked (#43); five times in a row are the end of it"""
+    start(); place(4); advance(2500); laid = lambda p: len([1 for c, _, k, m in p.got if (c, k) == (1, 0x8009)])
+    def connect(name, asked, bears):
+        p = new_phone(); plug(p); assert session(p); p.message(1, 0x8001, pb((1, 1), (2, 0))); advance(300); n = laid(p); place(3); advance(700)
+        check("%s: %s" % (name, "asked when the app is made small" if asked else "not asked any more"), laid(p) == n + asked, laid(p) - n)
+        if bears: advance(3500); place(4); advance(3500); place(3); advance(700)
+        unplug(); advance(2500); place(4); advance(500)
+    connect("phone 1", 1, True)                                                             # its last one was not given the time to hold: 1 in a row
+    for k in range(2, 4): connect("phone %d" % k, 1, False)                                  # 2, 3
+    connect("phone 4", 1, True); check("the log does not say that it goes", "it is not sent one again" not in the_log())       # from 1 again
+    for k in range(5, 9): connect("phone %d" % k, 1, False)                                  # 2 to 5
+    check("after five in a row the log says it", "went 5 times after a new layout" in the_log()); connect("phone 9", 0, False)
+
+
 def story_27():
     """small_layout = 0: the phone hears nothing of the small view"""
     os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w").write("small_layout = 0\r\n"); start(); place(4); advance(2500)

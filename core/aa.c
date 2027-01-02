@@ -65,7 +65,7 @@ struct aa {
   /* the channels */
   int session[CHANNELS];
   int map_on, map_set, map_told;                       /* wanted; the phone has set it up; what it was told: 1 the map is seen, 0 it is not */
-  int below, below_told, layout_trouble, theme_told, theme_trouble;   /* aa_layout */
+  int below, below_told, layout_trouble, layout_borne, theme_told, theme_trouble;   /* aa_layout */
   u32 video_at, sent_at, theme_at;                     /* when the picture started, when the last layout went, when one with another theme did */
   u32 layout_at;
   char lanes[64];                                      /* as last told */
@@ -129,14 +129,24 @@ static void tell_kinds(aa *s, u32 now)
 }
 
 static const char *const stage_name[] = { "idle", "greeting the phone", "TLS handshake", "authentication", "waiting for the phone's questions", "opening channels", "running", "ended", "failed" };
+/* A phone may end the connection over a new layout: twice right after one, and it is not sent one again. But a cable can be pulled then just as well.
+ * So one that held starts the count anew, and as phones are known to bear it then, it takes five in a row from there on. */
+enum { LAYOUT_HELD = 3000 };
+static int layout_most(const aa *s) { return s->layout_borne ? 5 : 2; }
+static void layout_held(aa *s, u32 now)
+{
+  if (s->layout_at && now - s->layout_at >= LAYOUT_HELD && s->layout_trouble < layout_most(s)) { s->layout_borne = 1; s->layout_trouble = 0; }
+}
+
 static void set_stage(aa *s, int stage, const char *why)
 {
   if (s->stage == stage) return;
   u32 now = s->host.ms(s->host.ctx);
   say(s, stage == AA_FAILED ? AA_ERROR : AA_INFO, "[aa] stage: %s -> %s after %u ms%s%s", stage_name[s->stage], stage_name[stage], now - s->stage_at, why ? ": " : "", why ? why : "");
   if (stage >= AA_ENDED && s->stage == AA_RUNNING) tell_kinds(s, now);
-  if (stage >= AA_ENDED && s->layout_at) {             /* twice an end right after it: this phone does not bear it */
-    if (now - s->layout_at < 3000 && s->layout_trouble < 2 && ++s->layout_trouble == 2) say(s, AA_ERROR, "[aa] the phone went twice after a new layout: it is not sent one again");
+  if (stage >= AA_ENDED && s->layout_at) {
+    layout_held(s, now);
+    if (now - s->layout_at < LAYOUT_HELD && s->layout_trouble < layout_most(s) && ++s->layout_trouble == layout_most(s)) say(s, AA_ERROR, "[aa] the phone went %d times after a new layout: it is not sent one again", layout_most(s));
     s->layout_at = 0;
   }
   if (stage >= AA_ENDED && s->theme_at) {              /* seen in a car: asked for another theme, the phone said nothing more at all. Once is enough */
@@ -550,7 +560,8 @@ static void send_layout(aa *s)
   u32 now = s->host.ms(s->host.ctx);
   int th = s->theme_told;                              /* another theme only with ui_theme 2, and only into a picture that has run in peace for a while: with its start it stopped the phone */
   if (c->ui_theme == 2 && !s->theme_trouble && theme(s) != th && now - s->video_at >= 3000 && now - s->sent_at >= 3000) th = theme(s);
-  if (s->video_started != 1 || (s->below == s->below_told && th == s->theme_told) || s->layout_trouble >= 2) return;
+  if (s->video_started != 1 || (s->below == s->below_told && th == s->theme_told) || s->layout_trouble >= layout_most(s)) return;
+  layout_held(s, now);
   int top = c->margin_h / 2, left = c->margin_w / 2;
   pb_init(&m, b3, sizeof b3);
   pb_int(&m, 1, top); pb_int(&m, 2, c->margin_h - top + s->below); pb_int(&m, 3, left); pb_int(&m, 4, c->margin_w - left);
