@@ -517,6 +517,13 @@ void session_key(int code)
   sound_user();
   lock_in(&lk); aa_key(core, code, 1); aa_key(core, code, 0); lock_out(&lk);
 }
+void session_key_hold(int code, int down)
+{
+  if (cl_active()) { if (down) session_key(code); return; }
+  if (!core) return;
+  sound_user();
+  lock_in(&lk); aa_key(core, code, down); lock_out(&lk);
+}
 /* The phone's calls go over the car's Bluetooth. Twenty seconds are given: a phone that is told the car's address connects by itself. Its address stays in this function. */
 int session_calls_missing(void)
 {

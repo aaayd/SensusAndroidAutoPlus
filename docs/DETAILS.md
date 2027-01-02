@@ -74,6 +74,11 @@ Hold the voice button on the steering wheel for about a second, and the phone's 
 still the car's own voice control. This does not work in every car yet. In the log, `[wheel]` lines say whether the button was noticed, and `[aa]` lines after it
 whether the phone listened.
 
+## Next and previous, held
+The phone is told when one of the two buttons goes down and when it is let go, so a music app that can wind does so while the button is held. A short press is
+the next or the previous song, as ever. After 20 seconds the app lets go by itself, for a car that does not tell the end. In the log: `[view] key 87 was held for`.
+Not tried in a car yet.
+
 ## The microphone
 *Settings, Advanced, Mic channel: Car's own* (`mic_claim = 1`) asks the car for its microphone and its noise canceler before it is opened, as the unit's Qt does for an app. While an app has it, the car refuses a telephone call its sound, so it is given back as soon as the assistant's conversation is over or the car takes its sound from the app, and after 12 seconds in any case. A call that comes in while the assistant listens may still be refused in that moment; the phone goes on hearing. *Shared* (`mic_claim = 0`, as it comes) only opens it, as the car's own Android Auto does and as 3.8.2 to 3.8.15 did. 3.8.16 and 3.8.17 came with *Car's own*; 3.8.18 sets it back once, for the sake of calls. If the car refuses it or takes it back, it is only opened as well. An IHU 3.0 has none of this. With *Voice channel: Car's own* the car's second output is asked for beside its source for directions, and its muting switched off. None of it has been tried in a car.
 

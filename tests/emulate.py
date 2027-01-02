@@ -1388,6 +1388,14 @@ def story_1():
     check("two fingers", p.touches == [(0, 0, [(314, 360, 0)]), (5, 1, [(314, 360, 0), (0, 719, 1)]), (2, 0, [(251, 360, 0), (0, 719, 1)]), (6, 0, [(251, 360, 0), (0, 719, 1)]), (1, 0, [(0, 719, 1)])], p.touches)      # an up is told where the finger was last seen
     check("the car's buttons", window_event(6, 0x01000083) and window_event(7, 0x01000083) and window_event(7, 0x01000086)); advance(100)
     check("reach the phone once each", p.keys == [(87, 1), (87, 0), (85, 1), (85, 0)], p.keys)
+    del p.keys[:]; window_event(6, 0x01000083); advance(1500); a = list(p.keys); window_event(7, 0x01000083); advance(100)
+    check("next is held: the phone knows it is down until it is let go", a == [(87, 1)] and p.keys == [(87, 1), (87, 0)], (a, p.keys))
+    del p.keys[:]; window_event(6, 0x01000080); advance(800); a = list(p.keys); window_event(7, 0x01000080); advance(100)
+    check("play is a short press, however long it is held", a == p.keys == [(85, 1), (85, 0)], (a, p.keys))
+    del p.keys[:]; window_event(6, 0x01000082); window_event(6, 0x01000083); window_event(7, 0x01000083); advance(100)
+    check("one pressed over another: the first is let go", p.keys == [(88, 1), (88, 0), (87, 1), (87, 0)], p.keys)
+    del p.keys[:]; window_event(6, 0x01000083); advance(19000); a = list(p.keys); advance(2000)
+    check("its end is never told: let go after twenty seconds", a == [(87, 1)] and p.keys == [(87, 1), (87, 0)] and "its end was not told" in the_log(), (a, p.keys))
     # microphone, driving, night
     p.message(7, 0x8005, pb((1, 1), (4, 2))); advance(1500)
     check("the microphone is heard: %d bytes" % len(p.mic), len(p.mic) >= 2048 * 15 and ("mic", 20) in Car.log and p.mic[:2048] == struct.pack("<1024h", *[(k * 9) % 2000 - 1000 for k in range(1024)]))

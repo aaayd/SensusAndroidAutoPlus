@@ -286,9 +286,23 @@ public:
     if (!key) return false;
     if (k->isAutoRepeat()) return true;
     /* at times only the end of a press is told */
-    if (type == QEvent::KeyPress) { pressed = key; session_key(key); }
-    else { if (pressed != key) session_key(key); pressed = 0; }
+    if (type == QEvent::KeyPress) {
+      if (pressed) letGo("another one is pressed");
+      if (key == AA_KEY_PLAY_PAUSE) session_key(key);      /* held it can mean the assistant to a phone: always a short press */
+      else session_key_hold(key, 1);                       /* held, next and previous wind: how long is for the phone to know */
+      pressed = key; pressed_at = GetTickCount();
+    } else if (pressed == key) letGo(0);
+    else { if (pressed) letGo("another one is let go"); session_key(key); }
     return true;
+  }
+
+  /* why: it was not the car that told its end */
+  void letGo(const char *why)
+  {
+    u32 ms = GetTickCount() - pressed_at;
+    if (pressed != AA_KEY_PLAY_PAUSE) session_key_hold(pressed, 0);
+    if (why || ms >= 500) LOG("[view] key %d was held for %u ms%s%s", pressed, ms, why ? ": " : "", why ? why : "");
+    pressed = 0;
   }
 
   /* the car has started the app, or woken it: see fullByItself */
@@ -419,6 +433,7 @@ private:
     else if (!fast && quick) { killTimer(quick); quick = 0; }
     onPicture();
     session_touch_tick();
+    if (pressed && GetTickCount() - pressed_at > 20000) letGo("its end was not told");      /* else the phone would wind for ever */
     words_beat();
     if (beats % 10 == 0) news();
     if (beats % 5 == 0) permit_beat();
@@ -569,7 +584,8 @@ private:
   int described;                                       /* the tile: 0 to be given, 1 what plays or the name, and the picture, 2 empty */
   unsigned told_keys, logs_seen;
   bool words_said = false;
-  int pressed;
+  int pressed;                                         /* the button that is down, 0: none */
+  u32 pressed_at = 0;
   bool touches;
   int told_radio;                                      /* whose sound plays, as the page has it */
   int mouse_only, shown, told_size, told_waits, address_high;
