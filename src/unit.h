@@ -95,6 +95,8 @@ typedef struct {
   char language[16];                                   /* "pl": of the app's texts, see lang.c. "": by itself. settings.txt only */
   int carlife;                                         /* 1: connect to a phone's CarLife+ / CarWith / Car+ (Wi-Fi) instead of Android Auto */
   int carlife_nonce;                                   /* 0: "2.0;" + 32 hex digits (Car+, CarWith); 1: "2.0;yyyy-MM-dd-HH-mm-ss" (CarLife) */
+  int station_bar;                                     /* 0, as it comes: the car's radio is never asked for anything. 1: while it plays there is a bar above the phone's picture with its station and two buttons, and a button on the wheel that the radio refuses changes the station too (tuner.c). 2: the bar is there for 20 s after a change. 3: no bar, the wheel works all the same */
+  int station_list;                                    /* what the buttons for the next station go by: 0, as it comes: the favourites of the band that plays, if there are two, else all of it; 1: all of the band; 2: the favourites of FM and DAB together. Chosen on the bar */
 } settings;
 extern settings g_set;
 void settings_load(void);
@@ -375,6 +377,28 @@ int radio_went_on(void);                               /* 1: the car started wit
 int radio_state(void);                                 /* whose sound plays: 0 not known or not to be changed, 1 the phone's, 2 the car's */
 void radio_pick(int car);                              /* the button for it: 1 the car's, as it played last; 0 this app's */
 int radio_take(void);                                  /* 1: the car is asked to make this app its source */
+int radio_source(void);                                /* the number of what the car plays, 0: not known, or not to be changed */
+int radio_front(void);                                 /* 1: this app is on the screen */
+void radio_tune(int source);                           /* from one of the car's own sources to another: FM 11, DAB 19 */
+/* ---- station.c: what the car's radio is asked, answers and tells, read along for tuner.c ---- */
+void station_look(void);                               /* the car's own sound plays */
+int station_radio(void);                               /* the number of the radio's queue, -1: not known */
+/* ---- tuner.c: the stations of the car's radio, with station_bar ---- */
+void tuner_load(void);
+void tuner_keep(void);
+int  tuner_reading(void);                              /* 1: the radio is telling its stations right now */
+void tuner_asked(u32 function);                        /* the radio is asked something */
+void tuner_heard(u32 function, const u32 *m, u32 n);   /* and answers */
+void tuner_told(const char *what, const char *t, u32 list, u32 way);      /* what it tells the menu */
+void tuner_button(int way);                            /* 1 the next station, -1 the one before, 0: away with a bar that only says what to do */
+void tuner_pick(int list);                             /* 1 FM, 2 DAB, 3 the favourites: the buttons go by that from now on, and something of it plays. 0: only keeps the bar there */
+int  tuner_lists(int *now);                            /* of which something is known, 1 FM, 2 DAB, 4 the favourites; now: 1, 2 or 3, what the buttons go by */
+void tuner_dare(void);                                 /* the setting was chosen anew */
+int  tuner_plays(char *name, int cap, char *line, int line_cap);      /* 1: the car's radio plays, and this is its station */
+int  tuner_page(char *rows, int cap, int *now, char *words, int words_cap);      /* the page with the radio, see there */
+void tuner_go(int row);                                /* to the station of this row */
+void tuner_text_new(void);
+int  tuner_bar(int *band, char *name, int cap, char *line, int line_cap, int small);      /* 0: none; 1: a station, with buttons; 2: none is known yet; 3: the radio does not follow; 4: left alone after a bad end. band: 1 FM, 2 DAB */
 /* ---- wheel.c: the voice button on the steering wheel ---- */
 void wheel_start(void);
 #ifdef __cplusplus

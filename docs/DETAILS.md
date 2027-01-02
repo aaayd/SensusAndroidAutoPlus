@@ -108,6 +108,18 @@ two take turns there. Only the tests 3.8.9 and 3.8.10 were in the place for othe
 - An app can neither ask for the sound later nor give it back: `RequestAudioOutputEntertainment` sends nothing, it only tells what the car's library knows. After the radio, the car decides when the app gets
   the sound again. How that goes has not been seen in a car yet; a restart of the unit brings it back in any case. The log says it: `[sound] asked the car for its sound: 1, it is another's`. Only with `keep_radio` the app asks the unit's audio manager itself.
 
+### Stations beside Android Auto (`station_bar`)
+*Advanced, Station bar*: *Off*, as it comes: the radio is not asked anything, and no queue of the unit is opened. *Wheel* (3): the buttons on the wheel change the station, no bar. *20 s* (2): with a bar above the phone's picture for so long
+after a change. *Always* (1): the bar stays while the radio plays. The bar has the station and two buttons; a touch on the name opens a page with all stations, FM, DAB and favourites. Not with CarLife, and not on an IHU 3.0.
+
+While this app is on the screen the unit does not change the station by the wheel. What works is what the unit's own radio page does: it asks the program `RADIO`, over its queue in shared memory, for a station by its number
+(`0x60005`), and the radio tells the menu when it is done (`ChangeStationFin`). Seen in a V60 of 2020 with an IHU 3.2: 0.4 s with FM, 2 s with DAB at most. The lists are asked once in a run, as that page asks them (`src/tuner.c`, `read_lists`), and
+kept in `data\stations.kept`. If the program ends in the middle of its very first change, or of its first reading of the lists, that part is left alone until the setting is chosen anew.
+
+**The buttons on the wheel work only once the unit's own radio page has been open since the unit started.** Before that the radio is not asked at all, and a press gives nothing from which next can be told from previous. After it the radio
+gets each press (`0x6000a`, 2 next, 1 previous) and refuses it, and that refusal is what this app goes by. In the small view it does not come either. The bar and the page work without that, except that the first station must be known. Tried in a car and of no use: `requestSwitchHardkeySuppress`,
+`GetAsyncKeyState`, and reading the queue of `HMIMANAGER`: a press is there for less than a millisecond, so most are missed, and what is there when the button is let go is the same for next and previous. In one start the buttons worked without the page: this app was then opened three minutes after the unit.
+
 ## The driver display
 The display in front of the driver shows the song with its cover, and while the phone guides (Google Maps, Waze), the next turn in the
 cover's place: its sign as the picture, and the turn in words, the distance and the road as text ("Left, 350 m"). With `protocol = 7` in `settings.txt` (see below) the phone

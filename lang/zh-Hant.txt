@@ -214,3 +214,13 @@ The car is not in a Wi-Fi network. Join the phone's hotspot, or put the phone in
 The phone is on the Wi-Fi, but it does not listen for CarLife. Open CarLife / Car+ / CarWith on the phone and choose the wireless connection to this car. = 手機已連上 Wi-Fi，但未開啟 CarLife 服務。請在手機上開啟 CarLife、Car+ 或 CarWith，並選擇以無線方式連線到本車。
 No phone with CarLife on this Wi-Fi network. Open CarLife / Car+ / CarWith on the phone and choose the wireless connection to this car. = 此 Wi-Fi 網路上找不到支援 CarLife 的手機。請在手機上開啟 CarLife、Car+ 或 CarWith，並選擇以無線方式連線到本車。
 CarLife over Wi-Fi: join the car and the phone to the same Wi-Fi network (the phone's hotspot is easiest), then open CarLife, Car+ or CarWith on the phone and start the connection to this car. = 透過 Wi-Fi 使用 CarLife：讓車機與手機連上同一個 Wi-Fi 網路（最簡單的方式是使用手機熱點），再於手機上開啟 CarLife、Car+ 或 CarWith，開始連線到本車。
+Station bar = 電台列
+Wheel = 方向盤
+Always = 一律
+List = 清單
+Favourites = 我的最愛
+Radio = 收音機
+The radio did not follow = 收音機沒有切換
+Station buttons stopped after a restart. Turn Station bar off and on to retry. = 重新啟動後電台按鈕已停用。請關閉再開啟電台列。
+To change stations here: open the car's DAB page once = 要在此切換電台，請先開啟一次車上的 DAB 頁面
+To change stations here: open the car's FM page once = 要在此切換電台，請先開啟一次車上的 FM 頁面

@@ -28,7 +28,8 @@ static volatile int begun, usable, hold, failed;       /* usable: the source can
 static volatile int playing, pending;                  /* the source, 0: not known; pending: it is being changed back */
 static volatile u32 since, shown_at, took_at;
 static volatile int picked;                            /* by the button: 1 the car's sound, 2 the phone's */
-static int visible;
+static volatile int visible;
+static volatile int tune_to;                           /* radio_tune */
 static volatile int went_on;                           /* this app was the source when the last run ended, and is as this one begins: the car goes on with what it played */
 static u32 back_at[3];                                 /* when it was given back: at most three times a minute */
 static int often(void) { return back_at[0] && (int)(GetTickCount() - back_at[0]) < 60000; }
@@ -135,6 +136,9 @@ int radio_take(void)
 
 int radio_went_on(void) { return able() && __atomic_load_n(&went_on, __ATOMIC_ACQUIRE); }
 int radio_state(void) { int p = __atomic_load_n(&playing, __ATOMIC_ACQUIRE); return !able() || !p || !g_set.last_source ? 0 : p == OURS ? 1 : 2; }
+int radio_source(void) { return able() ? __atomic_load_n(&playing, __ATOMIC_ACQUIRE) : 0; }
+int radio_front(void) { return visible; }              /* this app is on the screen */
+void radio_tune(int to) { __atomic_store_n(&tune_to, to, __ATOMIC_RELEASE); }      /* from one of the car's own sources to another: FM 11, DAB 19 */
 void radio_pick(int car) { __atomic_store_n(&picked, car ? 1 : 2, __ATOMIC_RELEASE); }
 static void pick(int what)
 {
@@ -181,6 +185,8 @@ static DWORD radio_thread(void *unused)
     }
     int button = __atomic_exchange_n(&picked, 0, __ATOMIC_ACQ_REL);
     if (button && able()) pick(button);
+    int tune = __atomic_exchange_n(&tune_to, 0, __ATOMIC_ACQ_REL);
+    if (tune && able() && playing && playing != OURS && playing != tune) request(tune);      /* if it does not follow, tuner.c says so */
     int now = source(), was = playing;
     if (!now) {                                        /* it has ended, or was never told */
       u32 v;
@@ -199,6 +205,7 @@ static DWORD radio_thread(void *unused)
         __atomic_store_n(&took_at, 0, __ATOMIC_RELEASE);      /* what was asked for has come, or something else: the next wish is a new request, not one that is "on its way" */
       }
     }
+    if (now && now == playing && now != OURS && now != CARPLAY && now != ANDROID_AUTO) station_look();
     int ours = playing == OURS;
     if (playing && ours != g_set.source_ours) { g_set.source_ours = ours; settings_save(); }      /* after it was given back, if it was */
     u32 t = __atomic_load_n(&took_at, __ATOMIC_ACQUIRE);

@@ -27,7 +27,7 @@ QML = {f: open(os.path.join(HERE, "qml", f), encoding="utf-8").read() for f in s
 text = re.sub(r"//.*", "", "\n".join(QML.values()))
 own = {f[:-4] for f in QML}
 used = set(re.findall(r"(?:^|[;{(\s])([A-Z]\w+)(?: on \w+)? \{", text))
-check("only elements of Qt Quick 2.0: %s" % sorted(used), used <= {"Item", "Rectangle", "Text", "Image", "Column", "Row", "Repeater", "MouseArea", "MultiPointTouchArea", "SequentialAnimation", "NumberAnimation", "Behavior"} | own, used)
+check("only elements of Qt Quick 2.0: %s" % sorted(used), used <= {"Item", "Rectangle", "Text", "Image", "Column", "Row", "Repeater", "MouseArea", "MultiPointTouchArea", "SequentialAnimation", "NumberAnimation", "Behavior", "Gradient", "GradientStop", "GridView", "Timer"} | own, used)
 check("one import, version 2.0", set(re.findall(r"^import .*", text, re.M)) == {"import QtQuick 2.0"})
 LACKING = re.compile(r"\bdrag\s*[.{]|\bDrag\b|\bDropArea\b|import QtQuick 2\.[1-9]|import Qt(?!Quick 2\.0)|\bCanvas\b|\bmipmap\b"
                      r"|\b(left|right|top|bottom)?[pP]adding:|=>|`|\blet\s+\w+\s*=|\bconst\s+\w"
@@ -375,4 +375,24 @@ check("the plain page loads, and has the signals", r is not None and all(hasattr
 for n, v in dict(FULL, head="Connect your phone", detail="Plug it in").items(): r.setProperty(n, v)
 rescue.show(); loop = QEventLoop(); QTimer.singleShot(120, loop.quit); loop.exec(); rescue.grabWindow().save(os.path.join(OUT, "10-rescue.png"))
 check("no complaints from Qt", not warnings, warnings)
+# the car's radio on a page of its own
+def _kid(n, item=None):                               # of a Repeater too
+    for c in (item or root).childItems():
+        r = c if c.objectName() == n else _kid(n, c)
+        if r: return r
+def _hit(n): c = _kid(n); view.grabWindow(); q = c.mapToScene(QPointF(c.width() / 2, c.height() / 2)).toPoint(); tap(q.x(), q.y())
+_dab = "\n".join("%d\t%s\tDAB" % (0x20000 | 0x100 + i, n) for i, n in enumerate(("Qmusic", "Veronica", "538", "JOE", "NPO Radio 1", "NPO Radio 2", "NPO 3FM", "NPO Klassiek", "Sky Radio", "100% NL", "SLAM!", "BNR Nieuwsradio", "Radio 10", "Sublime", "KINK", "Classic NL")))
+put(identity=1, connected=1, projecting=1, stage=7, warnY=-1, stationY=56, stationState=1, stationBand=2, stationLists=7, stationList=2, stationName="Qmusic", stationLine="", radioRows=_dab, radioNow=0x20100, radioName="Qmusic", radioLine="DAB", radioState=1, radioText="A song with quite a long name - Somebody and the Others", **dict(FULL, viewY=128, viewHeight=784)); shot("11-bar")
+commands.clear(); fingers.clear(); _hit("stationPick"); check("full screen: the name on the bar opens the page with the radio", commands == [(51, 1)] and not fingers, commands)
+put(radioPage=1); shot("11-radio")
+check("it is there, with the stations", _kid("radioPage").isVisible() and find("Qmusic") and find("Veronica") and _kid("radioLetter").property("text") == "Q"); commands.clear(); fingers.clear()
+for n in ("radio_next", "radio_previous", "radio_FM", "radio_DAB", "radio_Favourites", "radioMap"): _hit(n)
+check("its buttons", commands == [(46, 1), (46, -1), (49, 1), (49, 2), (49, 3), (51, 0)] and not fingers, commands); commands.clear(); tap(*find("JOE")); check("a station", commands == [(50, 0x20103)] and not fingers, commands); tap(390, 300); check("nothing reaches the phone", not fingers and commands == [(50, 0x20103)], fingers)
+_l = _kid("radioList"); y0 = _l.property("contentY"); QTest.mousePress(view, Qt.LeftButton, Qt.NoModifier, QPoint(300, 850))
+for y in range(840, 560, -20): QTest.mouseMove(view, QPoint(300, y), 10)
+QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, QPoint(300, 560)); check("the list scrolls under a finger, and no station is chosen by that", _l.property("contentY") > y0 + 100 and len(commands) == 1, (_l.property("contentY"), commands)); shot("11-radio-scrolled")
+put(radioNow=0x2010F); check("what plays is brought into view", find("Classic NL") is not None and _l.property("contentY") > y0); put(radioText="", radioState=3, radioRows="65536\tNPO 3FM\tFM 96.8", radioNow=65536, radioName="NPO 3FM", radioLine="FM 96.8", stationList=3); shot("11-radio-favourites"); check("the radio did not follow: said", find("The radio did not follow") is not None)
+put(radioPage=0); check("and it is gone", not _kid("radioPage").isVisible()); put(**dict(SMALL, stationY=499, viewY=571, viewHeight=325, stationState=1)); commands.clear(); _hit("stationPick"); shot("11-small-choice"); check("the small view: a choice on the bar", commands == [(49, 0)], commands); commands.clear(); _hit("list_list"); check("and the page from there", commands == [(51, 1)], commands)
+put(stationY=-1, stationState=0, stationLists=0, projecting=0, connected=0, stage=0)
+
 sys.exit("FAILED: %s" % fails if fails else 0)
