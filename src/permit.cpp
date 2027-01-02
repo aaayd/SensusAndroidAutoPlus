@@ -32,6 +32,8 @@ void permit_stop() { if (ready) pump.close(); }
  * 1: accepted. Never to be called on the window's thread. */
 extern "C" int permit_ask(const char *host)
 {
+  static volatile int busy;                            /* net.c for the phone and logos.c may come at once */
+  struct turn { turn() { while (__atomic_exchange_n(&busy, 1, __ATOMIC_ACQ_REL)) Sleep(20); } ~turn() { __atomic_store_n(&busy, 0, __ATOMIC_RELEASE); } } mine;
   unsigned i = 0, seq = block.want + 1;
   if (!__atomic_load_n(&ready, __ATOMIC_ACQUIRE)) return 0;
   for (; host[i] && i < sizeof block.host - 1; i++) block.host[i] = host[i];

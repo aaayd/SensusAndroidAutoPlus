@@ -26,6 +26,9 @@ def build():
     newest = max(os.path.getmtime(f) for f in glob.glob(os.path.join(HERE, "core", "*.h")))
     jobs = [(f, ["-O2", "-w"], 0) for f in glob.glob(os.path.join(br, "src", "**", "*.c"), recursive=True)] + \
            [(f, ["-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=undefined", "-fsanitize-trap=undefined"], newest) for f in glob.glob(os.path.join(HERE, "core", "*.c"))]
+    room = os.path.join(OUT, "web_room_host.c")         # the memory of core/web.c, which src/logos.c has on the unit
+    if not os.path.isfile(room): open(room, "w").write("#include <stdlib.h>\nvoid *web_room(unsigned n) { return malloc(n); }\nvoid web_room_back(void *p) { free(p); }\n")
+    jobs.append((room, ["-O1"], 0))
     objs, todo = [], []
     for f, fl, dep in jobs:
         o = os.path.join(OUT, os.path.basename(f)[:-2] + ".o"); objs.append(o)
@@ -193,6 +196,32 @@ def fingers(L):
             ok = ok and 0 <= which < len(pts) <= 2 and len({p[0] for p in pts}) == len(pts) and (len(pts) == down + (action in (UP, ONE_UP)))
     L.fingers_let_go(tell, None); [(down := down - 1) for m in take()]
     check("30000 reports of nonsense: never more than two, every down has its up", ok and down == 0 and L.fingers_down() == 0, (ok, down))
+
+
+def web(L):
+    """core/web.c: what it makes of a list of stations, of an answer about a name, and of a picture"""
+    key = lambda s: (lambda b, o: (L.web_key(b, len(b), o, 40), o.value.decode())[1])(s.encode(), C.create_string_buffer(40))
+    check("a station's name as a key", [key(x) for x in ("NPO Radio 1", "Jo\u00e9", "R&amp;B", "100% NL")] == ["nporadio1", "joe", "rb", "100nl"], [key(x) for x in ("NPO Radio 1", "Jo\u00e9", "R&amp;B", "100% NL")])
+    got = []; F = C.CFUNCTYPE(None, C.c_void_p, C.POINTER(C.c_char * 40), C.c_int, C.c_char_p)
+    take = F(lambda _c, k, n, at: got.append(([k[i].value.decode() for i in range(n)], at.decode())))
+    def stations(x): del got[:]; x = x if isinstance(x, bytes) else x.encode(); return L.web_stations(x, len(x), take, None)
+    pic = '<multimedia url="%s" width="%d" height="%d"/>'
+    one = '<service><shortName>Radio 1</shortName><mediumName>NPO Radio 1</mediumName><bearer id="fm:8e3.8201.09890"/><bearer id="dab:8e3.8181.8201.0"/><bearer id="http://a.example/x"/>' + pic % ("https://a.example/32.png", 32, 32) + pic % ("http://a.example/b.png?a=1&amp;b=2", 128, 128) + "</service>"
+    head = '<serviceInformation%s><services><serviceProvider><shortName>x</shortName></serviceProvider>'
+    check("a list: names, codes once each, and where the logo of that size is", stations(head % "" + one + "</services></serviceInformation>") == 1 and got == [(["radio1", "nporadio1", "#e38201"], "a.example/b.png?a=1&b=2")], got)
+    check("one that has terms is not read", stations(head % ' terms="https://a.example/terms"' + one) == -1 and not got, got)
+    check("no logo from a number, from nowhere, or of another size", [stations(head % "" + "<service><shortName>A</shortName>" + pic % x + "</service>") for x in (("https://10.0.0.1/a.png", 128, 128), ("file:///a.png", 128, 128), ("https://a.example", 128, 128), ("https://a.example/a.png", 128, 600))] == [0] * 4, got)
+    def answer(s, kind): o = C.create_string_buffer(100); s = s.encode(); return L.web_answer(s, len(s), kind, o, 100), o.value.decode()
+    srv = '{"Status":0,"Answer":[{"name":"a.","type":33,"TTL":9,"data":"0 100 80 a.example."},{"name":"a.","type":33,"TTL":9,"data":"0 100 443 b.example."}]}'
+    check("a name's answer: the server at port 443", answer(srv, 33) == (1, "b.example"), answer(srv, 33)); check("none, and no answer", [answer(x, 5)[0] for x in ('{"Status":3}' + " " * 20, '{"Status":2}' + " " * 20, "")] == [0, -1, -1])
+    png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + struct.pack(">II", 128, 128) + bytes(40) + b"IEND\xaeB`\x82"
+    check("a picture: of that size and whole", [L.web_png(x, len(x), 128) for x in (png, png[:-1], png.replace(b"\x80", b"\x81", 1), b"<html>" * 20)] == [1, 0, 0, 0])
+    rnd = random.Random(3); base = (head % "" + one * 3).encode(); o = C.create_string_buffer(100)
+    for _ in range(4000):
+        x = bytearray(base)
+        for _ in range(rnd.randint(1, 12)): i = rnd.randrange(len(x)); x[i:i + rnd.randint(0, 9)] = rnd.choice([b"", b'"', b"<", b">", b"/", b".", rnd.randbytes(5)])
+        x = bytes(x[:rnd.randint(1, len(x))]); stations(C.create_string_buffer(x, len(x)).raw); L.web_answer(x, len(x), 5, o, 100); x = srv.encode()[:rnd.randint(1, len(srv))]; L.web_answer(x, len(x), 33, o, 100)
+    check("4000 damaged ones", True)
 
 
 def main():
@@ -525,6 +554,7 @@ def main():
             while u.out(): pass
     check("400 sessions of nonsense", True)
     fingers(L)
+    web(L)
     sys.exit("FAILED: %s" % fails if fails else 0)
 
 

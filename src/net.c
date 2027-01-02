@@ -29,6 +29,7 @@ static struct {
   int (*icmp_close)(HANDLE);
   int (*bind)(u32, const void *, int), (*listen)(u32, int);
   u32 (*accept)(u32, void *, int *);
+  void *(*by_name)(const char *);
 } n;
 static volatile u32 sock = NONE;
 static volatile int sock_users;
@@ -54,7 +55,7 @@ static void load(void)
   n.ioctl = dll_function(w, "ioctlsocket"); n.option = dll_function(w, "setsockopt"); n.get_option = dll_function(w, "getsockopt");
   n.adapters = dll_function(i, "GetAdaptersInfo");
   n.icmp_open = dll_function(i, "IcmpCreateFile"); n.icmp_echo = dll_function(i, "IcmpSendEcho"); n.icmp_close = dll_function(i, "IcmpCloseHandle");
-  n.bind = dll_function(w, "bind"); n.listen = dll_function(w, "listen"); n.accept = dll_function(w, "accept");
+  n.bind = dll_function(w, "bind"); n.listen = dll_function(w, "listen"); n.accept = dll_function(w, "accept"); n.by_name = dll_function(w, "gethostbyname");
   if (!n.startup || !n.error || !n.socket || !n.connect || !n.send || !n.recv || !n.close || !n.select || !n.ioctl || !n.option || !n.get_option) return;
   int e = n.startup(0x0202, data);
   LOG("[net] the network is ready: %d (0 is good)", e);
@@ -145,9 +146,9 @@ static u32 try_to(u32 ip, int port, u32 ms, int *why)
 /* The unit's firewall stops an app's connections with 10013. The rule of firewall.c should do for one inside the Wi-Fi network.
  * If it does not, the address is registered with the unit's framework as well: first in the form that is known to work, then with
  * our own port. Not before it is needed: the framework may connect by itself, and the phone's server takes one visitor at a time. */
+static int way;                                        /* what has worked: 0 the rule alone, 1 and 2 registered */
 static u32 open_to(u32 ip, u32 ms, int *why)
 {
-  static int way;                                      /* what has worked: 0 the rule alone, 1 and 2 registered */
   static u32 way_ip;
   const u8 *p = (const u8 *)&ip;
   char host[40];
@@ -646,3 +647,37 @@ int net_comes(char *head, int head_cap, char *text, int cap)
   fmt(text, cap, "%s", s == COMES_NOT_FOUND && g_set.hotspot[0] ? "The phone does not find the car's hotspot with the address that was typed in. Check it under Settings. With a cable it works." : says[s][1]);
   return s >= COMES_CALLED ? 3 : s >= COMES_OFF ? 2 : 1;
 }
+
+/* ---- a server of the internet, for logos.c ----
+ * The unit has one registration for an app. A phone that is there by it keeps it: then only the rule is tried. */
+static int lent;
+int net_web_open(const char *host, u32 *s, char *why, int cap)
+{
+  int e = 0;
+  load();
+  if (!n.ok || !n.by_name) { fmt(why, cap, "this unit has no way to ask for an address"); return 0; }
+  const u8 *h = n.by_name(host);                       /* hostent: name, other names, kind and length in two bytes each, the addresses */
+  u32 *const *list = h ? *(u32 *const *const *)(const void *)(h + 12) : 0;
+  if (!list || !list[0] || *(const short *)(const void *)(h + 10) != 4) { fmt(why, cap, "its address is not known: no internet?"); return 0; }
+  u32 ip;
+  memcpy(&ip, list[0], 4);
+  firewall_permit(443);
+  *s = try_to(ip, 443, 8000, &e);
+  if (*s == NONE && e == 10013 && !way) { lent = 1; if (permit_ask(host)) *s = try_to(ip, 443, 8000, &e); }
+  if (*s == NONE) { fmt(why, cap, "it cannot be reached, %s (%d)", meaning(e) , e); return 0; }
+  return 1;
+}
+int net_web_send(u32 s, const u8 *p, u32 len)
+{
+  if (ready_to(s, 1, 10000) <= 0) return -1;
+  int r = n.send(s, p, (int)len, 0);
+  return r > 0 ? r : -1;
+}
+int net_web_recv(u32 s, u8 *p, u32 len)
+{
+  if (ready_to(s, 0, 10000) <= 0) return -1;
+  int r = n.recv(s, p, (int)len, 0);
+  return r > 0 ? r : -1;
+}
+void net_web_close(u32 s) { n.close(s); }
+void net_web_done(void) { if (lent && !way) permit_ask(""); lent = 0; }
