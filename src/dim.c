@@ -324,7 +324,7 @@ static int wanted(view *v, const ui_state *u)          /* 1: the turn, 2: the so
     wsprintfW(w, L"%sturn%d.png", g_app, sign ? sign : AA_SIGN_STRAIGHT);
     if (map && g_set.map == 2) memcpy(v->picture, map_file, sizeof map_file);      /* the words tell the turn, the picture is the map's */
     else if (roundy && g_set.turn_pictures && turn_file[0]) memcpy(v->picture, turn_file, sizeof turn_file);      /* the navigation app's own picture of the roundabout: it knows the exit */
-    else if (u->lanes[0] || roundy) fmt(v->picture, sizeof v->picture, "%s", lanes_picture(sign, w, u->lanes, bearing));
+    else if ((u->lanes[0] || roundy) && !(old_unit() && g_set.map == MAP_LIVE)) fmt(v->picture, sizeof v->picture, "%s", lanes_picture(sign, w, u->lanes, bearing));      /* not on an IHU 3.0 with the live map: it shows no picture, and making one, as a turn begins, took the map's time */
     if (!v->picture[0] && sign) narrow(v->picture, sizeof v->picture, w);
     return 1;
   }
@@ -406,4 +406,4 @@ static DWORD dim_thread(void *unused)
   }
   return 0;
 }
-void dim_start(void) { lock_init(&lk); thread_start("driver display", dim_thread, 0, 0, 252); }
+void dim_start(void) { lock_init(&lk); thread_start("driver display", dim_thread, 0, 0, old_unit() ? 253 : 252); }

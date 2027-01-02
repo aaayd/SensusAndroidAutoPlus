@@ -205,6 +205,14 @@ static void car_says(void)
   fresh(); file_there = 0; the_mode = 2;
   graph30_open(1280, 720, 320, 640, 748, 856); graph30_give(stream, (u32)settings_of(1280, 720)); graph30_place(10, 56, 748, 856); up_again();
   check("the picture is up before the car says anything", graph30_state() == G30_PICTURE && the_mode == 12);
+  DWORD worst = 0;
+  for (int i = 0; i < 12; i++) {                         /* whenever in the thread's round it comes */
+    graph30_place(0, 0, 0, 0); graph30_place(10, 56, 748, 856); Sleep(250 + i * 9); t = GetTickCount(); picture(1);
+    while (graph30_state() != G30_PICTURE && GetTickCount() - t < 1000) Sleep(1);
+    t = GetTickCount() - t; if (t > worst) worst = t;
+  }
+  printf("      a whole picture is up after %u ms at most\n", (unsigned)worst);
+  check("a whole picture that was waited for is put up at once, not at the next look a tenth of a second later", worst < 60);
   graph30_car_says(4); graph30_car_says(3); graph30_car_says(2); graph30_car_says(7); Sleep(250);
   check("words that do not say that something covers the screen change nothing", graph30_state() == G30_PICTURE && the_mode == 12);
 

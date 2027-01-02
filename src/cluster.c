@@ -154,6 +154,12 @@ static volatile int at_it;                             /* the decoder's thread h
 static volatile int painting;                          /* the painter is at the display. Under lk */
 static int chosen, way;                                /* the decoder's thread: it has been chosen how this map is painted; WAY_ONE and so on */
 static HANDLE paint_now;                               /* for the painter. 0: there is none */
+/* The song alone covers the whole map. So its pictures are answered for and not decoded then, which was a third of a processor for nothing (a car's log);
+ * the painter goes on with the picture it has. Back with the map, the phone is asked for a whole picture, and the song stays until that is there. Only with two threads. */
+enum { SEEN, UNSEEN, COMES_BACK };
+static volatile int unseen;                            /* set by the decoder's thread */
+static volatile int tick;                              /* the phone goes on drawing: paint once more, as the car may have taken the display back, which only painting finds out */
+enum { UNSEEN_LOOK = 60, UNSEEN_PAINT = 250, BACK_MOST = 3000 };
 static const char *volatile trouble;                   /* from the painter: why it cannot go on, */
 static volatile u32 trouble_of;                        /* with which stream */
 static int shared;                                     /* memory of its own does not work here: the map goes into the car's two buffers */
@@ -231,9 +237,19 @@ void cluster_shown(void)
   count(given[0].number, given[0].at, given[0].ts, given[0].of, given[0].passed);
   given[0] = given[1]; givens--;
 }
+int cluster_look(void) { if (unseen != UNSEEN) return 0; SetEvent(work); return 1; }      /* a switch of the page's: the thread sees for itself whether the map is seen again, and asks the phone then */
+static int once_more(u32 ago, u32 *hidden_at)         /* nothing new has come: is the last picture to be painted once more? */
+{
+  int way = unseen, due = tick, alone = g_set.song_alone && g_set.map_song;
+  if (way == UNSEEN) *hidden_at = GetTickCount();
+  if (!alone && way != SEEN && GetTickCount() - *hidden_at < BACK_MOST) return 0;      /* the map in it is an old one: better the song for a while. Should the phone send none, the old one is better than nothing */
+  if (ago <= (way == UNSEEN ? UNSEEN_LOOK : SILENT) || plane_due() >= 0) return 0;
+  if (way == UNSEEN && due && ago >= UNSEEN_PAINT) { tick = 0; return 1; }
+  return song_late();
+}
 static DWORD paint_thread(void *unused)
 {
-  u32 dead = 0, took = 0;                              /* the stream that it could not go on with; when it took a picture last */
+  u32 dead = 0, took = 0, hidden_at = 0;               /* the stream that it could not go on with; when it took a picture last; when the song hid the map last */
   (void)unused;
   touch_stack(32);
   for (;;) {
@@ -248,7 +264,7 @@ static DWORD paint_thread(void *unused)
       lock_out(&lk);
       if (!mine) break;
       if (!run) shut_display();
-      else if (now != dead && ((r = ring_take(now)) || (again = showing && GetTickCount() - took > SILENT && plane_due() < 0 && song_late() && (r = ring_again(now))))) {
+      else if (now != dead && ((r = ring_take(now)) || (again = showing && once_more(GetTickCount() - took, &hidden_at) && (r = ring_again(now))))) {
         took = GetTickCount();                         /* also when painted once more: not again at once */
         if (again) givens = 0;                         /* nothing waits, and this one is not counted */
         else {
@@ -297,19 +313,20 @@ static void give_up(u32 of, const char *why)           /* for this session; the 
   session_map_over();
 }
 
-static void broken_off(void)                           /* on from the next whole picture, which may be waiting already */
+static void broken_off(u32 after)                      /* on from the next whole picture, which may be waiting already: behind the part at hand, or with 0 that one too */
 {
   lock_in(&lk);
   int comes = 0;
-  for (u32 i = slot_out + 1; i != slot_in; i++) comes |= slot[i % SLOTS].whole;
+  for (u32 i = slot_out + after; (int)(slot_in - i) > 0; i++) comes |= slot[i % SLOTS].whole;
   if (!comes) blind = asking = 1;
   lock_out(&lk);
 }
 
 static DWORD cluster_thread(void *unused)
 {
-  static struct { u32 since, came, shown, late, decode, decode_most, worked, kept, draw, draw_most, gap, gaps; } sum;
+  static struct { u32 since, came, shown, late, decode, decode_most, worked, kept, answer, draw, draw_most, gap, gaps; } sum;
   u32 last = 0, asked_at = 0, fed = 0, bad = 0, passed = 0, skipped = 0, drew = 0, shown_at = 0;
+  u32 woken = 0, left_out = 0;
   int skip = 1, asked = 0, keeps = 0;                  /* keeps: `pic` is the picture on the display, and the decoder's memory holds it still */
   cluster_picture pic;
   (void)unused;
@@ -325,12 +342,15 @@ static DWORD cluster_thread(void *unused)
       int paid = have && slot[i].paid;
       lock_out(&lk);
       if (!run || have || now != last) keeps = 0;
-      if (now != last) { last = now; skip = 1; asked = 0; fed = bad = passed = skipped = drew = shown_at = 0; memset(&sum, 0, sizeof sum); sum.since = GetTickCount(); }
+      if (now != last) { last = now; unseen = SEEN; left_out = 0; skip = 1; asked = 0; fed = bad = passed = skipped = drew = shown_at = 0; memset(&sum, 0, sizeof sum); sum.since = GetTickCount(); }
       if (!run) shut();
       else {
         if (pay) session_map_done((int)pay);
         const char *why = trouble;
         if (why) { trouble = 0; if (trouble_of == now) { give_up(now, why); continue; } }
+        int hidden = split && showing && !shared && g_set.song_alone && g_set.map_song;      /* showing: one has been painted, so there is one to go on with */
+        if (hidden && unseen != UNSEEN && now == last && fed == 0 && !skip) { unseen = UNSEEN; left_out = 0; LOG("[cluster] only the song is seen: the map under it is not decoded"); }
+        else if (!hidden && unseen == UNSEEN) { unseen = COMES_BACK; skip = 1; asked = 0; broken_off(0); lock_in(&lk); ask = asking; lock_out(&lk); LOG("[cluster] the map is seen again: %u pictures were left out", left_out); }
         if (ask && (!asked || GetTickCount() - asked_at >= 2000)) { asked = 1; asked_at = GetTickCount(); LOG("[cluster] the phone is asked for a whole picture, %u parts were lost so far", gone); session_map_again(); }
       }
       if (!have) {
@@ -346,11 +366,14 @@ static DWORD cluster_thread(void *unused)
       if (slot[i].whole) skip = 0;
       if (run && slot[i].stream == now) {
         const char *why = 0;
-        if (!skip) {
+        if (unseen == UNSEEN) {
+          left_out++; tick = 1;
+          if (GetTickCount() - woken >= UNSEEN_LOOK) { woken = GetTickCount(); SetEvent(paint_now); }
+        } else if (!skip) {
           u32 t = GetTickCount(), worked = worked_ms();
           int r = decoding || (decoding = clusterdec_open()) ? clusterdec_push(slot[i].p, slot[i].n, &pic) : 0;
           if (!decoding) why = "its decoder cannot be opened";
-          else if (r < 0) { skip = 1; broken_off(); if (++bad > 5) why = "its decoder does not get on with the stream"; else LOGE("[cluster] the decoder needs a whole picture"); }
+          else if (r < 0) { skip = 1; broken_off(1); if (++bad > 5) why = "its decoder does not get on with the stream"; else LOGE("[cluster] the decoder needs a whole picture"); }
           else if (r) {
             bad = fed = 0;
             u32 drawn = GetTickCount();
@@ -364,11 +387,14 @@ static DWORD cluster_thread(void *unused)
             if (split) {                               /* the picture is ours until the next one is decoded */
               u32 copied = GetTickCount();
               if (!ring_put(&pic, now, number, at_, ts_)) why = "a picture that cannot be kept";
+              if (unseen == COMES_BACK) unseen = SEEN;      /* not before it is in the ring: the painter would take the old one */
               sum.kept += GetTickCount() - copied;
               SetEvent(paint_now);
-              if (!paid) session_map_done(1);            /* after the picture is there: this may wait for the thread that reads the cable */
+              if (!paid) {                             /* after the picture is there: this may wait for the thread that reads the cable */
+                u32 asks = GetTickCount(); session_map_done(1); asks = GetTickCount() - asks; if (asks > sum.answer) sum.answer = asks;
+              }
               if (GetTickCount() - sum.since >= 5000) {
-                LOGD("[cluster] last %u ms: %u pictures came; decoding %u ms on average, %u of them at work, %u at most; copying %u.%u; %u parts were lost so far", GetTickCount() - sum.since, sum.came, sum.decode / sum.came, sum.worked / sum.came, sum.decode_most, sum.kept / sum.came, sum.kept * 10 / sum.came % 10, gone);
+                LOGD("[cluster] last %u ms: %u pictures came; decoding %u ms on average, %u of them at work, %u at most; copying %u.%u; %u parts were lost so far; an answer took %u at most", GetTickCount() - sum.since, sum.came, sum.decode / sum.came, sum.worked / sum.came, sum.decode_most, sum.kept / sum.came, sum.kept * 10 / sum.came % 10, gone, sum.answer);
                 memset(&sum, 0, sizeof sum); sum.since = GetTickCount();
               }
               if (why) give_up(now, why);
@@ -407,7 +433,7 @@ void cluster_start(int width, int height, int x, int y, int w, int h)
   if (!work) {
     lock_init(&lk);
     work = CreateEventW(0, 0, 0, 0);
-    if (!work || !thread_start("driver display's map", cluster_thread, 0, 256 * 1024, 252)) { LOGE("[cluster] no thread for the driver display's map"); if (work) CloseHandle(work); work = 0; return; }     /* the main picture's have 246, the window 251 */
+    if (!work || !thread_start("driver display's map", cluster_thread, 0, 256 * 1024, 252)) { LOGE("[cluster] no thread for the driver display's map"); if (work) CloseHandle(work); work = 0; return; }     /* the main picture's have 246, the window 251. Not before the painters: with 251 on an IHU 3.0 they waited longer in the car, and more steps were uneven */
   }
   lock_in(&lk);
   crop.x = x; crop.y = y; crop.w = w; crop.h = h;

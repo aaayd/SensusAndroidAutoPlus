@@ -12,6 +12,7 @@ static int warn_on, warn_gone;                         /* the warning about call
 extern "C" int clusterout_held(void);
 extern "C" void words_beat(void);                       /* words.c */
 extern "C" void clusterout_dare(void);                  /* clusterout.c */
+extern "C" int cluster_look(void);                       /* cluster.c */
 
 /* ---- meta-object of AutoShell ------------------------------------------------ */
 
@@ -222,8 +223,8 @@ public:
     case 12: g_set.map = v; if (v == MAP_LIVE) { g_set.display = 2; plane_dare(); clusterout_dare(); } break;     /* the page's one switch: the turns and the live map */
     case 14: g_set.full = v; break;
     case 16: if (v < 0 || v > 100) return; g_set.card_transparency = v; break;
-    case 26: g_set.map_song = v != 0; break;      /* at the next connection the phone draws its map higher, see session_open */
-    case 27: g_set.song_alone = v != 0; if (old_unit()) session_map_again(); break;      /* at once: a whole picture is asked for, as the phone sends none of a map that stands still. Not on a 3.1 or 3.2, where that closes the display for a moment: there it is the next picture */
+    case 26: g_set.map_song = v != 0; cluster_look(); break;      /* at the next connection the phone draws its map higher, see session_open */
+    case 27: g_set.song_alone = v != 0; if (old_unit() && !cluster_look()) session_map_again(); break;      /* at once: a whole picture is asked for, as the phone sends none of a map that stands still. Not on a 3.1 or 3.2, where that closes the display for a moment: there it is the next picture */
     case 42: g_set.carlife = v != 0; usb_retry(); break;      /* Android Auto on the cable or Wi-Fi, or CarLife+ (CarWith / Car+ / CarLife+) on Wi-Fi */
     case 17: if (v < 1 || v > 12) return; g_set.unacked = v; break;
     case 19: case 20: if (v < 0 || v > 3840) return; if (what == 19) g_set.live_w = v; else g_set.live_h = v; break;      /* the live map's picture in a size of one's own, as it is typed: used with both there and "Full" chosen */

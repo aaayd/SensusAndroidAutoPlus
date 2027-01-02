@@ -477,7 +477,7 @@ static int open_it(void)
   u32 both[4] = { phys[0], phys[1], cars[0], cars[1] };
   if (!keep(w, both, on_30() ? 16 : 8)) { DeleteFileW(w); return refuse("no note of it can be kept on the disk", 0, 0); }
   frames = taken = slowest = taken_row = paints = 0; next = 0; pending = -1; failed = 0; tell = 0; shown_last = -1; last_at = GetTickCount() - REST; for (int i = 0; i < MOST; i++) left_at[i] = last_at;
-  pace_reset(); share = share_sum = share_n = moves = 0; lively = 0; steady = 1; dear = 0; exact_n = 0; memset(&cost, 0, sizeof cost);
+  pace_reset(); share = share_sum = share_n = moves = 0; lively = 0; steady = 1; dear = 0; exact_n = 0; memset(&cost, 0, sizeof cost); memset(&ahead, 0, sizeof ahead);
   for (int i = 0; i < 2; i++) desk[i].put = desk[i].left = desk[i].near = 0;
   if (on_30()) bands_open();
   return 1;

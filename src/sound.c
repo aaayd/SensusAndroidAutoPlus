@@ -28,8 +28,8 @@ static volatile int ready, owner_ready;
 static inline u32 ring_in(const ring *r) { return __atomic_load_n(&r->in, __ATOMIC_ACQUIRE); }
 static inline void ring_set_out(ring *r, u32 v) { __atomic_store_n(&r->out, v, __ATOMIC_RELEASE); }
 
-/* Kept in hand before a stream starts: so much, or less if no more has come for `quiet`. Through the air it comes in gusts, and a hole is worse than a delay. */
-static const struct { u32 hand, speech_hand, quiet, speech_quiet, most, left; } ways[2] = { { 80, 80, 60, 60, 1500, 300 }, { 600, 200, 700, 250, 2000, 800 } };
+/* Kept in hand before a stream starts: so much, or less if no more has come for `quiet`. By cable music has one packet of the phone's (43 ms) more than it had: in a car one came late now and then, and that was heard. Through the air it comes in gusts, and a hole is worse than a delay. */
+static const struct { u32 hand, speech_hand, quiet, speech_quiet, most, left; } ways[2] = { { 120, 80, 60, 60, 1500, 300 }, { 600, 200, 700, 250, 2000, 800 } };
 static volatile int way;
 
 /* With keep_radio, the phone gets the car's sound only if somebody has just asked for music. This is when, in the car: a finger on its picture, a key, the voice button, the microphone.
@@ -312,7 +312,7 @@ int sound_claimed(void) { return __atomic_load_n(&by_right, __ATOMIC_ACQUIRE) ||
 
 static int left_to_car(void)
 {
-  if (!g_set.keep_radio || old_unit() || asked_here()) return 0;
+  if (!g_set.keep_radio || asked_here()) return 0;
   if (radio_went_on()) return 0;                       /* the car went on with the phone's sound from the last drive: there is no radio to keep */
   if (g_set.keep_radio == 2 && !lost_at) return 0;     /* as the car's own Android Auto: a phone that asks for the sound gets it, and the car changes its source. But once another source was
                                                           chosen, only somebody's wish brings it back: in a car the phone asked again 2.5 s after the radio was chosen, and the radio was gone */
@@ -339,7 +339,7 @@ static void unasked_speech(void)
   static u32 said;
   u32 now = GetTickCount();
   int on = rings[AA_GUIDANCE].on || rings[AA_SPEECH].on || __atomic_load_n(&mic_on, __ATOMIC_ACQUIRE);
-  if (g_set.keep_radio != 2 || old_unit()) return;
+  if (g_set.keep_radio != 2) return;
   if (on && !sound_ours && resources && !guide_ready() && (!said || now - said > 3000)) {
     int theirs = radio_state() == 2;
     said = now | 1;
@@ -364,7 +364,7 @@ static void wishes(void)
     for (int i = 0; i < AA_STREAMS; i++) { ring_set_out(&rings[i], ring_in(&rings[i])); rings[i].playing = rings[i].on = 0; rings[i].dry = 0; }
   }
   if (!sound_ours) __atomic_store_n(&by_right, 0, __ATOMIC_RELEASE);
-  if (told_state == AA_FOCUS_GAIN && !sound_ours) { LOG("[sound] another source has the car's sound now"); lost_at = GetTickCount() | 1; __atomic_store_n(&resume, g_set.keep_radio == 2 && !old_unit() && rings[AA_MEDIA].on, __ATOMIC_RELEASE); answer(AA_FOCUS_LOSS, 1); }
+  if (told_state == AA_FOCUS_GAIN && !sound_ours) { LOG("[sound] another source has the car's sound now"); lost_at = GetTickCount() | 1; __atomic_store_n(&resume, g_set.keep_radio == 2 && rings[AA_MEDIA].on, __ATOMIC_RELEASE); answer(AA_FOCUS_LOSS, 1); }
   if (returned) {
     returned = 0;
     if (sound_ours && __atomic_exchange_n(&resume, 0, __ATOMIC_ACQ_REL)) {      /* the car's own Android Auto presses play then, and so does this */
@@ -400,7 +400,7 @@ static void wishes(void)
       return;
     }
     if (g_set.keep_radio && guide_ready()) { answer(w == 2 ? AA_FOCUS_GAIN_TRANSIENT : AA_FOCUS_GUIDANCE, 0); return; }
-    if (g_set.keep_radio == 2 && !old_unit() && resources) {      /* no source of the car's own for speech: sooner the radio ends than a direction is not heard */
+    if (g_set.keep_radio == 2 && resources) {      /* no source of the car's own for speech: sooner the radio ends than a direction is not heard */
       ask(resources);
       for (int i = 0; i < 20 && !sound_ours; i++) Sleep(25);
       int theirs = radio_state() == 2;

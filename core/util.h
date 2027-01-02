@@ -6,6 +6,8 @@
 typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
+
+extern void *(*core_copy)(void *, const void *, size_t);    /* for what the phone sends: memcpy, until the app gives a faster one (src/log.c) */
 typedef uint64_t u64;
 #ifdef __cplusplus
 extern "C" {

@@ -18,6 +18,8 @@ void cluster_end(int ms);                              /* stop, and wait at most
 
 int  cluster_turn(void);                               /* puts the next turn into strip.c, for the thread that draws the map: map.c's on a 3.2. 1: there is one */
 
+int  cluster_look(void);                               /* a switch has been changed that may uncover the map. 1: it is not decoded now, and the phone is asked for a whole picture by itself when it is wanted */
+
 void cluster_shown(void);                              /* plane.c, by the thread that paints: the oldest picture given to plane_draw has just gone on the display */
 
 /* bands.c: a picture painted by two threads, for plane.c on an IHU 3.0 */

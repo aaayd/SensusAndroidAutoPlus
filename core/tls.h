@@ -57,6 +57,7 @@ int tls_ready(tls *t);                                 /* the handshake is done 
 int tls_encrypt(tls *t, const u8 *p, u32 n, u8 *out, u32 cap); /* bytes, or -1 */
 const char *tls_error(tls *t, char *out, int cap);
 const char *tls_cipher(tls *t, char *out, int cap);
+void ghash_tables(void *y, const void *h, const void *data, size_t n);      /* ghash.c: takes the place of BearSSL's br_ghash_ctmul */
 #ifdef __cplusplus
 }
 #endif

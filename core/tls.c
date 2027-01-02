@@ -115,6 +115,7 @@ void tls_start(tls *t, const identity *id, const u8 seed[32], void (*log)(void *
   br_ssl_client_init_full(&t->cc, &t->unused, 0, 0);
   /* the plain table-based AES: several times as fast as the constant-time one, and nobody can time it here */
   br_ssl_engine_set_aes_ctr(&t->cc.eng, &br_aes_big_ctr_vtable);
+  br_ssl_engine_set_ghash(&t->cc.eng, ghash_tables);
   br_ssl_engine_set_aes_cbc(&t->cc.eng, &br_aes_big_cbcenc_vtable, &br_aes_big_cbcdec_vtable);
   t->check = &check_class;
   br_ssl_engine_set_x509(&t->cc.eng, &t->check);
@@ -159,7 +160,7 @@ int tls_push(tls *t, const u8 *p, u32 n, void (*send)(void *, const u8 *, u32), 
     size_t room;
     u8 *b = br_ssl_engine_recvrec_buf(&t->cc.eng, &room);
     if (room > n) room = n;
-    memcpy(b, p, room);
+    core_copy(b, p, room);
     br_ssl_engine_recvrec_ack(&t->cc.eng, room);
     p += room; n -= (u32)room;
     drain(t, send, got);

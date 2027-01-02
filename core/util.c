@@ -1,5 +1,7 @@
 #include "util.h"
 
+void *(*core_copy)(void *, const void *, size_t) = memcpy;
+
 int fmt_v(char *out, int cap, const char *f, va_list ap)
 {
   int o = 0;

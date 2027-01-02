@@ -57,6 +57,7 @@ static struct {
 static volatile int state, gate, quit, on, lit, mode, started;     /* gate: decoded pictures may go on. lit: the plane is up, and only then do the filters start */
 static volatile u32 busy;                              /* when the graph thread went into a filter; 0: it is not in one */
 static volatile int need_key = 1, ended;
+static volatile int come;                              /* the whole picture that was waited for is there */
 static volatile int want_x, want_y, want_w, want_h, rows;
 static volatile int nowhere;                           /* the picture has no place: the app is a tile, or shows its own pages */
 static int up_x, up_y, up_w, up_h, aside, waits = -2;  /* aside: something else took the display; the picture waits for the mode it knew */
@@ -341,7 +342,7 @@ void graph30_give(const u8 *p, u32 n)
   if (full) need_key = 1;
   else {
     if (more) x->no = numbers - 1; else { x->no = numbers++; whole++; }
-    if (idr && !more) { need_key = 0; key_asks = 0; }
+    if (idr && !more) { int awaited = need_key; need_key = 0; key_asks = 0; if (awaited) come = 1; }
     if (tail) tail->next = x; else head = x;
     tail = x; count++; bytes += total; I.kept++;
   }
@@ -832,8 +833,8 @@ static void guard(void)
   }
   if (!want_w) { if (on || gate) hide(); if (nowhere && started) part(); return; }
   if (on && (want_x != up_x || want_y != up_y || want_w != up_w || want_h != up_h)) hide();
-  if (t - looked < 100) return;
-  looked = t;
+  if (t - looked < 100 && !come) return;              /* a whole picture has just come: not up to 100 ms more for it */
+  looked = t; come = 0;
   m = plane_mode();
   if (on) {
     if (m != PLANE_MODE) { LOG("[graph] the display went to mode %d: the picture steps aside", m); aside = 1; hide(); part(); }

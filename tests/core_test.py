@@ -36,7 +36,7 @@ def build():
     dll = os.path.join(OUT, "core.dll")
     rsp = os.path.join(OUT, "link.rsp")
     open(rsp, "w").write("\n".join('"%s"' % o.replace("\\", "/") for o in objs))
-    names = "aa_new aa_identity aa_calls aa_start aa_feed aa_next_out aa_tick aa_bye aa_drop aa_stage_of aa_touch aa_key aa_voice aa_map aa_map_again aa_map_done aa_video_focus aa_video_done aa_audio_focus aa_driving aa_night aa_location aa_mic id_make pb_text aac_size aac_init aac_reset aac_push aac_trouble fingers_reset fingers_sample fingers_tick fingers_let_go fingers_down fingers_counted"
+    names = "ghash_tables br_ghash_ctmul aa_new aa_identity aa_calls aa_start aa_feed aa_next_out aa_tick aa_bye aa_drop aa_stage_of aa_touch aa_key aa_voice aa_map aa_map_again aa_map_done aa_video_focus aa_video_done aa_audio_focus aa_driving aa_night aa_location aa_mic id_make pb_text aac_size aac_init aac_reset aac_push aac_trouble fingers_reset fingers_sample fingers_tick fingers_let_go fingers_down fingers_counted"
     d = os.path.join(OUT, "core.def")
     open(d, "w").write("EXPORTS\n" + "\n".join(names.split()) + "\n")
     subprocess.check_call(zig + ["cc", "-shared", "-o", dll, "@" + rsp] + ([d] if os.name == "nt" else []))
@@ -201,6 +201,17 @@ def main():
     read = lambda n: open(os.path.join(certs, n), "rb").read()
     phone = lambda **k: Phone(os.path.join(certs, "phone.pem"), os.path.join(certs, "phone.key"), **k)
     L = C.CDLL(dll)
+
+    # ---- the integrity check with tables: as BearSSL's own, whatever the key, the length and what went before ----
+    import random
+    r, bad, keys = random.Random(7), [], [bytes(16), b"\xff" * 16, b"\x80" + bytes(15), bytes(15) + b"\1"] + [random.Random(k).randbytes(16) for k in range(40)]
+    for i in range(3000):
+        h, n = r.choice(keys), r.choice((0, 1, 15, 16, 17, 31, 32, 13, r.randrange(600), r.randrange(17000) if i % 20 == 0 else 64)); d, y0 = r.randbytes(n), r.randbytes(16)
+        a, b = C.create_string_buffer(y0, 16), C.create_string_buffer(y0, 16); L.ghash_tables(a, h, d, C.c_size_t(n)); L.br_ghash_ctmul(b, h, d, C.c_size_t(n))
+        if a.raw != b.raw: bad.append((h.hex(), n))
+    check("the integrity check with tables gives what BearSSL's does, 3000 times with 44 keys in turn", not bad, bad[:3])
+    y, h = C.create_string_buffer(16), bytes.fromhex("66e94bd4ef8a2c3b884cfa59ca342b2e"); L.ghash_tables(y, h, bytes.fromhex("0388dace60b6a392f328c2b971b2fe78") + bytes(15) + b"\x80", C.c_size_t(32))
+    check("and what the standard's own example says", y.raw.hex() == "f38cbb1ad69223dcc3457ae5b6b0f885", y.raw.hex())
 
     # ---- the identity made by the app ----
     cert, key = C.create_string_buffer(4096), C.create_string_buffer(4096)

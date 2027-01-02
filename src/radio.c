@@ -1,4 +1,4 @@
-/* radio.c - the car's source of sound: which one plays, and the request to change it. Only with keep_radio, on an IHU 3.1 or 3.2.
+/* radio.c - the car's source of sound: which one plays, and the request to change it. Only with keep_radio.
  *
  * The unit gives its sound to a media app that it opens, unasked, so opening this app ends the radio; and once the radio was chosen again, no
  * function of the unit's library for apps gets the sound back: RequestAudioOutputEntertainment only tells whose it is, and
@@ -8,11 +8,17 @@
  * How to send it, and where to read the source that plays, is from SensusCarPlay (klusekP, GPL 3.0; src/route.h and src/quiet.h there), which does
  * both in cars: from the radio to CarPlay and back. The code is written anew. The source is read from the memory of DiPO.exe, the car's own
  * CarPlay, which runs all the time and is told of every change. Only read, and only in the very program that was looked at: its code is summed first.
- * Which number the radio has is not known and need not be: the one that played before is asked for again. */
+ * Which number the radio has is not known and need not be: the one that played before is asked for again.
+ *
+ * On an IHU 3.0 DiPO.exe keeps only whether the source is its own, so there it is read from the audio manager itself, AMM.exe (read in the one of
+ * 5.1.17). The message is the same: in logs from a 3.0 that manager changed its source for it within a second. */
 #include "unit.h"
 
 enum { OURS = 0x92, CARPLAY = 0x5d, ANDROID_AUTO = 0x86 };
 enum { CODE = 0x1e000, BYTES = 0x1a000, SUM = 0x4971fd1f, AUDIO = 0xd03a4 };       /* it is always loaded at 0x10000 */
+/* An IHU 3.0: at MANAGER the place of its manager, which begins with CALLS and has at 0x38 the place of the state. There, for the sound of the whole car: at 0x44 not 0 while it is
+ * off, at 0x51 the source */
+enum { CODE_30 = 0x11000, BYTES_30 = 0x20000, SUM_30 = 0x3980ff05, MANAGER = 0x4cb2c, CALLS = 0x3add4 };
 #define OPENING 20000                                  /* ms since the app began, in which the sound comes unasked */
 #define SHOWN 5000                                     /* and since it came back to the screen */
 #define PATIENCE 4000                                  /* until the car has changed over; seen: 0.2 to 0.6 s */
@@ -48,23 +54,35 @@ static int word(u32 at, u32 *v) { DWORD got = 0; return peek(program, (const voi
 static int source(void)                                /* 0: not known */
 {
   u32 at, v;
+  if (old_unit()) {
+    if (!program || !word(MANAGER, &at) || at < 0x10000 || at & 3 || !word(at, &v) || v != CALLS || !word(at + 0x38, &at) || at < 0x10000 || at & 3) return 0;
+    return !word(at + 0x44, &v) || v || !word(at + 0x50, &v) ? 0 : (int)(v >> 8 & 255);
+  }
   if (!program || !word(AUDIO, &at) || at < 0x10000 || at & 3 || !word(at + 0x4c, &v)) return 0;
   return (int)(v & 255);
+}
+
+/* can be asked for again later on: not what a phone played, and on an IHU 3.0 no announcement or the car's own sounds, which come and go by themselves */
+static int lasting(int s)
+{
+  if (s == CARPLAY || s == ANDROID_AUTO || s == OURS) return 0;
+  return !old_unit() || !(s == 0x01 || s == 0x1c || s == 0x1d || s == 0x71 || (s >= 0xa1 && s <= 0xbd));
 }
 
 /* 1: found, 0: not yet, -1: another program */
 static int find(void)
 {
   static u32 part[1024];
-  u32 id = car_process_id("DiPO.exe"), sum = 0x811c9dc5u;
+  int old = old_unit();
+  u32 id = car_process_id(old ? "AMM.exe" : "DiPO.exe"), sum = 0x811c9dc5u, from = old ? CODE_30 : CODE, end = from + (old ? BYTES_30 : BYTES);
   if (!id) return 0;
   if (!(program = open_process(0, 0, id)) && !(program = open_process(0x1f0fff, 0, id))) { LOG("[radio] the program that knows the source cannot be opened, error %u", GetLastError()); return -1; }
-  for (u32 at = CODE; at < CODE + BYTES; at += sizeof part) {
+  for (u32 at = from; at < end; at += sizeof part) {
     DWORD got = 0;
     if (!peek(program, (const void *)(size_t)at, part, sizeof part, &got) || got != sizeof part) { LOG("[radio] the program that knows the source cannot be read, error %u", GetLastError()); CloseHandle(program); program = 0; return -1; }
     for (int i = 0; i < 1024; i++) sum = (sum ^ part[i]) * 0x01000193u;
   }
-  if (sum == SUM) return 1;
+  if (sum == (old ? SUM_30 : SUM)) return 1;
   LOG("[radio] the program that knows the source is another than the one that was looked at (%x): it is left alone", sum);
   CloseHandle(program); program = 0;
   return -1;
@@ -184,7 +202,7 @@ static DWORD radio_thread(void *unused)
     int now = source(), was = playing;
     if (!now) {                                        /* it has ended, or was never told */
       u32 v;
-      if (!word(AUDIO, &v)) { __atomic_store_n(&usable, 0, __ATOMIC_RELEASE); CloseHandle(program); program = 0; Sleep(2000); continue; }
+      if (!word(old_unit() ? MANAGER : AUDIO, &v)) { __atomic_store_n(&usable, 0, __ATOMIC_RELEASE); CloseHandle(program); program = 0; Sleep(2000); continue; }
     } else {
       if (now != was) {
         LOG("[radio] the car plays its source %x, before that %x", now, was);
@@ -195,7 +213,7 @@ static DWORD radio_thread(void *unused)
         if (now == OURS && !pending) __atomic_store_n(&pending, !went_on && able() && !sound_claimed() && just_opened() && g_set.last_source, __ATOMIC_RELEASE);      /* before the other thread can see it as ours for good */
         __atomic_store_n(&playing, now, __ATOMIC_RELEASE);
         if (now == OURS) { given(); __atomic_store_n(&pending, 0, __ATOMIC_RELEASE); }
-        else if (now != CARPLAY && now != ANDROID_AUTO && now != g_set.last_source) { g_set.last_source = now; settings_save(); }      /* what a phone played cannot go on without it */
+        else if (lasting(now) && now != g_set.last_source) { g_set.last_source = now; settings_save(); }      /* what a phone played cannot go on without it */
         __atomic_store_n(&took_at, 0, __ATOMIC_RELEASE);      /* what was asked for has come, or something else: the next wish is a new request, not one that is "on its way" */
       }
     }
@@ -216,7 +234,7 @@ void radio_start(void)
   int none = 0;
   wchar_t w[320];
   if (!since) since = GetTickCount() | 1;
-  if (!g_set.keep_radio || old_unit() || hold) return;
+  if (!g_set.keep_radio || hold) return;
   if (!__atomic_compare_exchange_n(&begun, &none, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
   marker(w);
   if (ihu_file_exists(w)) { hold = 1; begun = 0; LOGE("[radio] the last run ended while the car was asked for a source: that is left alone until the setting is chosen anew"); return; }

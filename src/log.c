@@ -281,7 +281,7 @@ void log_start(const wchar_t *program)
   void *(*fast)(void *, const void *, size_t) = core ? GetProcAddressW(core, L"memcpy") : 0;
   void *(*handler)(DWORD, void *) = core ? GetProcAddressW(core, L"AddVectoredExceptionHandler") : 0;
   vquery = core ? GetProcAddressW(core, L"VirtualQuery") : 0;
-  if (fast) copy_fast = fast;
+  if (fast) copy_fast = core_copy = fast;
   if (handler) handler(0, on_crash);
   WORD t[8] = { 0 };
   GetLocalTime(t);

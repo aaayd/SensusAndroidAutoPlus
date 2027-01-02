@@ -926,7 +926,7 @@ static void collect(void *ctx, const u8 *p, u32 n)
     if (c->b) s->release(c->b);
     c->b = b; c->cap = cap;
   }
-  memcpy(c->b + c->n, p, n);
+  core_copy(c->b + c->n, p, n);
   c->n += n;
 }
 
@@ -976,7 +976,7 @@ void aa_feed(aa *s, const u8 *p, u32 n)
     }
     if (s->have < need) {
       u32 k = need - s->have < n ? need - s->have : n;
-      memcpy(s->frame + s->have, p, k);
+      core_copy(s->frame + s->have, p, k);
       s->have += k; p += k; n -= k;
       if (s->have < need || s->have == 4) {
         if (s->have != 4) continue;

@@ -15,7 +15,7 @@ run["ring"] = [os.path.join(HERE, "tests", "ring.py")]
 run["refresh"] = [os.path.join(HERE, "tests", "beat.py")]
 run["languages"] = [os.path.join(HERE, "tests", "lang.py")]
 run["bands"] = [os.path.join(HERE, "tests", "bands.py")]
-run.update({"%s story %d" % (cpu, i): [os.path.join(HERE, "tests", "emulate.py"), str(i)] for cpu in ("A9", "A15") for i in range(300, 305)})      # an IHU 3.0: the evener map, and the song alone
+run.update({"%s story %d" % (cpu, i): [os.path.join(HERE, "tests", "emulate.py"), str(i)] for cpu in ("A9", "A15") for i in (300, 301, 302, 303, 304, 307, 308, 309, *range(350, 358))})      # an IHU 3.0: the evener map, and the song alone
 run["3.0 picture"] = [os.path.join(HERE, "tests", "graph30.py")]
 run["page on 5.1"] = [os.path.join(HERE, "tests", "page51.py")]
 run["surface"] = [os.path.join(HERE, "tests", "clusterout.py")]
