@@ -258,6 +258,7 @@ gl_calls = {}
 
 
 class Car:
+    second = []                                        # the second output: asked for, given back
     tongue = "en"                                      # the language the unit reports
     sound_free, second_free, mic_free, mic_works, mic_flows, listener, hu, night = True, False, True, True, True, 0, 0, 0
     place, place_asked = 0, 0                          # who hears the position; whether it was asked for
@@ -960,11 +961,14 @@ def on_call(_uc, at, _size, _):
     elif n.startswith(("?RequestAudioOutputE", "?RequestAudioOutputI", "?RequestAudioInputE")):       # it asks the listener, on the same thread, before it returns
         if "InputE" in n: Car.log.append(("claims", "microphone"))
         if "OutputE" in n: Car.asked += 1
+        if "OutputI" in n: Car.second.append("asks")
         slot, yes = (4, Car.sound_free) if "OutputE" in n else (1, Car.second_free) if "OutputI" in n else (10, Car.mic_free)
         set_reg(R[0], Car.listener); set_reg(R[1], int(yes)); set_reg(UC_ARM_REG_PC, u32(u32(Car.listener) + 4 * slot))
         return
     elif n.startswith("?RequestStartNoiseCanceler"): Car.log.append(("mode", "microphone")); r = 1
-    elif n.startswith("?ReleaseAudio"): Car.log.append(("gives", n[13:25])); r = 1
+    elif n.startswith("?ReleaseAudio"):
+        Car.log.append(("gives", n[13:25])); r = 1
+        if "OutputI" in n: Car.second.append("gives")
     elif n.startswith("?GetWaveDeviceId"): w32(arg(2), 5 if arg(1) == 4 else 20 + arg(1)); r = 1
     elif n.startswith("?RequestSetMuteStatus"): Car.log.append(("mute", arg(1))); r = 1
     elif n.startswith("?ReportStoppedOut"): Car.log.append(("stopped",)); r = 1
@@ -1508,16 +1512,24 @@ def story_4():
     check("1080 points: the right part", drawn[11] == (944, 1080, 0x1909, y) and drawn[12] == (472, 540, 0x190A, uv), {k: v[:3] for k, v in drawn.items() if k in (11, 12)})
     p.message(0, 18, pb((1, 1))); advance(1000); check("the radio plays on: no music", p.last(0, 19) == [(1, 3), (2, 0)] and not Car.played, p.last(0, 19))
     p.message(0, 18, pb((1, 3))); advance(600); check("but directions may be spoken", p.last(0, 19) == [(1, 7), (2, 0)], p.last(0, 19))
+    info = lambda: list(Car.second); advance(20000); check("nothing is said yet, for a long time: the radio is not made silent", not info(), Car.log[-3:])
     p.message(5, 0x8001, pb((1, 2), (2, 0)))
     t = struct.pack("<320h", *[5000] * 320)
     for k in range(50): p.data(5, k * 20000, t)
-    advance(1500); p.message(5, 0x8002); p.message(0, 18, pb((1, 4))); advance(2500)
+    advance(1500); p.message(5, 0x8002); advance(700); check("it is said, and the radio is back though the phone does not say that it is done", info()[-1:] == ["gives"] and info().count("gives") == 1, info()); advance(20000)
+    n = len(info()); p.message(0, 18, pb((1, 4))); p.message(5, 0x8001, pb((1, 3), (2, 0))); advance(300); p.data(5, 2000000, struct.pack("<320h", *[1] * 320)); advance(1500); p.message(5, 0x8002); advance(700); check("what comes a moment after the phone has given it back is heard too", len(info()) > n and info()[-1] == "gives", info())
+    n = len(info()); advance(4000); p.data(5, 4000000, struct.pack("<320h", *[1] * 320)); advance(1000); check("later than that it is not", len(info()) == n, info())
     s = struct.unpack("<%dh" % (len(Car.played.get(23, b"")) // 2), Car.played.get(23, b"")); n = sum(v == 8750 for v in s) / 2 / 48000      # 5000 at the voice volume as it comes, 175%
     check("on the second output, %.2f of 1.00 s" % n, .93 < n < 1.03 and not Car.played.get(5))
     check("which is given back", Car.log[-1] == ("gives", "OutputInfota"), Car.log[-3:])
+    # the car does not give the second output once: for a minute it is asked first, and then no more
+    Car.second_free = False; p.message(0, 18, pb((1, 3))); advance(600); a = p.last(0, 19); p.message(5, 0x8001, pb((1, 4), (2, 0))); advance(300); p.data(5, 5000000, struct.pack("<320h", *[1] * 320)); advance(1000)
+    check("the car does not give it: the phone is told", a == [(1, 7), (2, 0)] and p.last(0, 19) == [(1, 3), (2, 0)], (a, p.last(0, 19))); p.message(5, 0x8002); p.message(0, 18, pb((1, 4))); Car.second_free = True; advance(5000)
+    n = len(info()); p.message(0, 18, pb((1, 3))); advance(600); check("soon after that it is asked for first", p.last(0, 19) == [(1, 7), (2, 0)] and info()[n:] == ["asks"], info()[n:]); p.message(0, 18, pb((1, 4))); advance(60000)
+    n = len(info()); p.message(0, 18, pb((1, 3))); advance(10000); check("a minute later that is forgotten: no silence before something is said", p.last(0, 19) == [(1, 7), (2, 0)] and not info()[n:], info()[n:]); p.message(0, 18, pb((1, 4))); advance(5000)
     # spoken over the radio, and then the music is ours, without the phone having given the first back
     p.message(0, 18, pb((1, 3))); advance(600); given = Car.log.count(("gives", "OutputInfota")); Car.sound_free = True
-    p.message(0, 18, pb((1, 1))); advance(1500); check("music after a direction: the second output is given back", p.last(0, 19) == [(1, 1), (2, 0)] and Car.log.count(("gives", "OutputInfota")) == given + 1, Car.log[-4:])
+    p.message(0, 18, pb((1, 1))); advance(1500); check("music, though the phone still may speak: the second output is not held", p.last(0, 19) == [(1, 1), (2, 0)] and Car.log.count(("gives", "OutputInfota")) == given, Car.log[-4:])
     t = the_log(); check("mistakes in the settings are named", "nonsense is not known" in t and "microphone = 7 is not possible" in t)
     emit("command(int,int)", 3, 480); check("a setting changed by hand is kept", "resolution = 480" in open(os.path.join(DATA, "settings.txt")).read())
 

@@ -292,6 +292,11 @@ static void answer(int state, int by_itself)
 
 static int music_wanted;                               /* the phone has asked for the sound and not given it back */
 static int info_kept;
+/* While the second output is ours the car keeps the radio silent. A phone asks for it before it speaks and gives it back afterwards, and over a slow connection both come late: in a car the
+ * radio was silent for 66, 22 and 187 s, for 4 s of speech in all. So a wish to speak over other sound is granted at once, and the car is asked when the speech is there */
+static int over; static u32 over_refused, over_end;    /* the phone may speak; when the car did not give the output for it: for a minute it is asked for first, as before; when the phone gave that back */
+static int refused(void) { if (over_refused && (int)(GetTickCount() - over_refused) > 60000) over_refused = 0; return over_refused != 0; }
+static void second_output(void) { int r = ask_info(resources) & 0xFF; for (int i = 0; i < 12 && !info_ours; i++) Sleep(25); LOG("[sound] asked the car for its second output: %d, it is %s", r, info_ours ? "ours" : "not ours"); }
 static int speech_open, speech_held;                   /* the output is open for speech alone, without a wish for music; the phone has not given that sound back yet */
 
 /* 1: nobody has asked for music here or on the phone, so the car is not asked for its sound. That is all: the phone is told "loss" as when the car refuses, and its wish is kept as then, for the car may
@@ -340,7 +345,7 @@ static void unasked_speech(void)
   u32 now = GetTickCount();
   int on = rings[AA_GUIDANCE].on || rings[AA_SPEECH].on || __atomic_load_n(&mic_on, __ATOMIC_ACQUIRE);
   if (g_set.keep_radio != 2 || old_unit()) return;
-  if (on && !sound_ours && resources && !guide_ready() && (!said || now - said > 3000)) {
+  if (on && !sound_ours && !info_ours && resources && !guide_ready() && (!said || now - said > 3000)) {
     int theirs = radio_state() == 2;
     said = now | 1;
     if (theirs && !by_right) borrowed = 1;             /* before it comes: or the phone's wish for music from before would be granted with it */
@@ -360,7 +365,7 @@ static void unasked_speech(void)
 static void wishes(void)
 {
   if (__atomic_exchange_n(&quiet, 0, __ATOMIC_ACQUIRE)) {                                         /* the session is over */
-    __atomic_store_n(&wish_new, 0, __ATOMIC_RELEASE); music_wanted = 0; speech_open = speech_held = 0; info_kept = 0; returned = 0; told_state = 0; lost_at = 0; by_right = 0; resume = 0; borrowed = 0;
+    __atomic_store_n(&wish_new, 0, __ATOMIC_RELEASE); music_wanted = 0; speech_open = speech_held = 0; info_kept = 0; over = 0; over_refused = over_end = 0; returned = 0; told_state = 0; lost_at = 0; by_right = 0; resume = 0; borrowed = 0;
     for (int i = 0; i < AA_STREAMS; i++) { ring_set_out(&rings[i], ring_in(&rings[i])); rings[i].playing = rings[i].on = 0; rings[i].dry = 0; }
   }
   if (!sound_ours) __atomic_store_n(&by_right, 0, __ATOMIC_RELEASE);
@@ -379,6 +384,7 @@ static void wishes(void)
   if (!__atomic_exchange_n(&wish_new, 0, __ATOMIC_ACQUIRE)) return;
   int w = __atomic_load_n(&wish, __ATOMIC_RELAXED);
   LOG("[sound] the phone %s", w == 1 ? "wants the sound" : w == 2 ? "wants the sound for a moment" : w == 3 ? "wants to speak over other sound" : "gives the sound back");
+  if (w == 1 || w == 2) { over = 0; over_end = 0; }
   if (w == 1) {
     int no = (!sound_ours || (!by_right && radio_unasked())) && left_to_car();
     if (no) LOG("[sound] nobody has asked for music here: the car keeps its sound");
@@ -410,12 +416,14 @@ static void wishes(void)
       if (!sound_ours) borrowed = 0;
       if (sound_ours) { speech_open = speech_held = 1; answer(w == 2 ? AA_FOCUS_GAIN_TRANSIENT : AA_FOCUS_GUIDANCE, 0); return; }
     }      /* heard on the car's own source for directions, over the radio */
-    if (g_set.radio_guidance && ask_info && !info_ours) { int r = ask_info(resources) & 0xFF; for (int i = 0; i < 12 && !info_ours; i++) Sleep(25); LOG("[sound] asked the car for its second output: %d, it is %s", r, info_ours ? "ours" : "not ours"); }
+    if (w == 3 && g_set.radio_guidance && ask_info && !refused() && !info_kept) { over = 1; answer(AA_FOCUS_GUIDANCE, 0); return; }
+    if (g_set.radio_guidance && ask_info && !info_ours) second_output();
     info_kept = info_ours;
     answer(!info_ours ? AA_FOCUS_LOSS : w == 2 ? AA_FOCUS_GAIN_TRANSIENT : AA_FOCUS_GUIDANCE, 0);
   } else {
     if (!sound_ours) music_wanted = 0;                 /* else it is kept, silent: the phone gives it back after every song and direction */
     info_kept = speech_held = 0;
+    if (over) { over = 0; over_end = GetTickCount() | 1; }      /* what it said may still be on its way */
     answer(AA_FOCUS_LOSS, 0);
     if (__atomic_exchange_n(&borrowed, 0, __ATOMIC_ACQ_REL) && !by_right) { LOG("[sound] that was said: the car's sound goes back to what played before"); radio_pick(1); }
   }
@@ -467,7 +475,7 @@ static int play_on(int music)
     } else {
       if (sound_ours || !info_ours) break;
       if (speaking() || info_kept) idle = GetTickCount();
-      if (GetTickCount() - idle > 1500) break;
+      if (GetTickCount() - idle > (rings[AA_GUIDANCE].on || rings[AA_SPEECH].on ? 1500u : 500u)) break;      /* 500: a sound before the words has an end of its own */
     }
     fill(samples[i], tries[k], music);
     header[i].flags &= ~(DWORD)DONE;
@@ -500,6 +508,11 @@ static DWORD sound_thread(void *unused)
     WaitForSingleObject(wake, 100);
     if (!__atomic_load_n(&ready, __ATOMIC_ACQUIRE)) { if (__atomic_exchange_n(&wish_new, 0, __ATOMIC_ACQUIRE)) answer(AA_FOCUS_LOSS, 0); continue; }
     wishes(); unasked_speech();
+    if (over_end && (int)(GetTickCount() - over_end) > 3000) over_end = 0;
+    if ((over || over_end) && !sound_ours && !info_ours && !info_guide && speaking() && !refused() && voice_way == V_MIX) {
+      second_output();
+      if (!info_ours) { over_refused = GetTickCount() | 1; over = 0; over_end = 0; answer(AA_FOCUS_LOSS, 0); }
+    }
     int music = sound_ours && (music_wanted || speech_open) && (by_right || speech_open || !radio_unasked()), second = !sound_ours && info_ours && !info_guide;
     if (failed > 5) { music = second = 0; }
     if (music) {

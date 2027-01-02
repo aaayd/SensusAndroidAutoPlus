@@ -104,7 +104,7 @@ The car's home screen has four places: navigation, media, telephone and other. T
 two take turns there. Only the tests 3.8.9 and 3.8.10 were in the place for other apps. The unit remembers which app was open in each place: an update that changes the place makes the home screen wait for an app that never comes, so remove the app and restart the unit before such a one.
 
 - The car gives an app like this one the sound when the app starts, without being asked, so opening it stops the radio once. Choose the radio again then, or set *Car audio: Stays on* (`keep_radio`, see below).
-- When the radio is chosen, the phone is told that the sound is gone, and stops its music. Directions are still spoken, on the car's second output (`guidance_over_radio`).
+- When the radio is chosen, the phone is told that the sound is gone, and stops its music. Directions are still spoken, on the car's second output (`guidance_over_radio`). The radio is silent only while something is said, and not from when the phone asks to speak until it gives that back. With *Car audio: Car's own* the car is asked for its sound instead, see below.
 - An app can neither ask for the sound later nor give it back: `RequestAudioOutputEntertainment` sends nothing, it only tells what the car's library knows. After the radio, the car decides when the app gets
   the sound again. How that goes has not been seen in a car yet; a restart of the unit brings it back in any case. The log says it: `[sound] asked the car for its sound: 1, it is another's`. Only with `keep_radio` the app asks the unit's audio manager itself.
 
