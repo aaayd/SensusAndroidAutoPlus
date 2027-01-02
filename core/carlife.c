@@ -7,16 +7,7 @@
 #include "carlife_key.h"
 #include "aa.h"
 #include "bearssl.h"
-#ifdef __cplusplus
-extern "C" {
-#endif
-extern void *memcpy(void *d, const void *s, size_t n);
-extern void *memmove(void *d, const void *s, size_t n);
-extern void *memset(void *d, int c, size_t n);
-extern int memcmp(const void *a, const void *b, size_t n);
-#ifdef __cplusplus
-}
-#endif
+#include <string.h>
 
 enum { K_CMD = 7240, K_VIDEO = 8240, K_MEDIA = 9240, K_TTS = 9241, K_VR = 9242, K_TOUCH = 9340, K_DATA = 9440 };
 
