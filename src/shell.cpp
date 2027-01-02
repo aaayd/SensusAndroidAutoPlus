@@ -246,6 +246,7 @@ public:
     case 31: session_map_pinch(v > 0); return;         /* the test with live_map_touch */
     case 35: g_set.keep_radio = v == 2 ? 2 : v != 0; if (v) { radio_dare(); radio_start(); } break;      /* at once: the next time the phone wants the sound */
     case 39: if (v == 2) { g_set.calls_quiet = 1; break; } warn_gone = 1; return;      /* the warning about calls: 1 away for this phone's stay, 2 not again */
+    case 60: g_set.car_home = v != 0; break;           /* the small view until the phone's picture comes: at once */
     case 40: g_set.calls_quiet = v != 0; warn_gone = 0; break;
     case 37: g_set.mic_claim = v != 0; break;           /* the next time the phone listens */
     case 36: if (v == 2) radio_pick(1); else { sound_user(); radio_pick(0); session_key(AA_KEY_PLAY); } return;      /* whose sound: 2 the car's, 1 the phone's, which is told to play */
@@ -538,8 +539,8 @@ private:
     set("resolution", resolution()); set("fps", g_set.fps); set("size", g_set.size); set("dpi", g_set.dpi); set("dpiNormal", session_dpi_normal()); set("oldUnit", ihu30()); set("mapHeld", plane_held() || (old_unit() && clusterout_held())); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display); set("map", g_set.map); set("fullScreen", g_set.full); set("transparency", g_set.card_transparency); set("picturesAhead", g_set.unacked); set("mapArea", g_set.live_area); set("voiceSource", g_set.guidance_source); set("voiceVolume", g_set.voice_volume); set("turnPictures", g_set.turn_pictures); set("carPosition", g_set.car_position); set("hudGuidance", g_set.hud_guidance); set("turnCard", g_set.map_card); set("oldUnit30", old_unit()); set("fixedPicture", video_plane()); set("mapWidth", g_set.live_w); set("mapHeight", g_set.live_h);
     set("carlife", g_set.carlife);
     set("version", APP_VERSION);
-    if (!words_said) { words_said = true; set("wording", lang_words()); }
-    set("mapSong", g_set.map_song); set("songAlone", g_set.song_alone); set("mapZoom", (g_set.live_dpi * 100 + 70) / 140); set("mapTouch", g_set.live_touch); set("hotspot", g_set.hotspot); set("keepRadio", g_set.keep_radio); set("callsQuiet", g_set.calls_quiet); set("voiceLater", guide_later()); set("micClaim", g_set.mic_claim); set("mapSmooth", g_set.map_smooth);
+    if (!words_said) { words_said = true; set("wording", lang_words()); set("tongue", lang_name()); }
+    set("mapSong", g_set.map_song); set("songAlone", g_set.song_alone); set("mapZoom", (g_set.live_dpi * 100 + 70) / 140); set("mapTouch", g_set.live_touch); set("hotspot", g_set.hotspot); set("keepRadio", g_set.keep_radio); set("callsQuiet", g_set.calls_quiet); set("carHome", g_set.car_home); set("carPicture", g_set.car_file); set("voiceLater", guide_later()); set("micClaim", g_set.mic_claim); set("mapSmooth", g_set.map_smooth);
   }
 
   void watch()

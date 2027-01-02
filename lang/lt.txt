@@ -201,6 +201,8 @@ The phone is not connected to the car's Bluetooth: calls will not go through the
 Don't show again = Daugiau nerodyti
 OK = Gerai
 Call warning = Įspėjimas dėl skambučių
+Clock and car = Laikrodis ir auto
+Small view = Mažasis langas
 On = Įjungta
 AA = AA
 How to connect = Kaip prisijungti

@@ -200,6 +200,21 @@ Closed to its tile, the app says there what plays: the title, and below it who p
 **Full screen by itself** (*Settings*, on by default): the app goes to full screen a second after it is opened. When the car starts it, the unit puts it on the home screen collapsed and may take
 full screen back while it is still starting, in some cars for a minute or two; so the app asks for it during two minutes, until it stays or you touch something in the small view. Once it has been large and is made small while the car drives, it stays small, whoever made it so. Off, it opens as the car opens it.
 
+### The clock and the car
+
+Until the phone is connected the small view shows the date, the time, a car drawn in a few lines, and a button with what the app is doing or what went wrong. A tap opens the app. When Android Auto runs,
+the small view is as described above; a missing certificate or a picture that does not work is shown as before. **Not tried in a car yet.**
+
+*Settings, Clock and car* switches it off and on (`car_home` 0/1). Off, the small view has the app's logo and the steps of the connection as before.
+
+To see your own car there:
+
+1. Take a picture of your car as a PNG. A transparent background looks best; lying, about 940 x 440 points, is a good size. 4 MB and 4 million points are the most.
+2. Name it `car.png` and put it in a folder `AAProdigy` on a USB stick.
+3. Put the stick into the car while the app runs. After a few seconds the picture is there, and the stick can be taken out.
+
+Another `car.png` takes its place. To have the drawn car back, put `car_file = 0` into `settings.txt` in the same folder, without a `car.png`. If a picture is not taken, the log says why (`[stick] car.png cannot be used`).
+
 ## The certificate
 A phone only talks to a car that shows a head unit certificate signed for Android Auto. Android Auto+ ships with the public one
 reused from [OpenAuto Prodigy](https://github.com/mrmees/openauto-prodigy) (`assets/default-cert.pem` and `default-key.pem`). So out of the box you bring nothing, and the phone that accepted it in testing was an ordinary one.

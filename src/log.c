@@ -136,8 +136,74 @@ static int fetch(const wchar_t *stick, const wchar_t *name, const wchar_t *as)
   return put == n;
 }
 
+/* ---- the user's own picture of the car, for the small view: AAProdigy\car.png on the stick ----
+ * Kept as data\car1.png or car2.png in turn, so that the page is never shown one that is being written, and sees by the name that it is another. The settings say
+ * which (car_file), and only when they do is the older one deleted: whenever the power goes, one whole picture is left. */
+#define PICTURE_MOST (4u << 20)                        /* bytes; and so many points: the unit unpacks it to four bytes each */
+static void picture_path(wchar_t *w, u32 which) { wsprintfW(w, L"%scar%u.png", g_data, which); }
+
+static const char *picture_wrong(const u8 *b, u32 n)   /* 0: a whole PNG of a size that can be shown */
+{
+  static const u8 head[16] = { 0x89, 'P', 'N', 'G', 13, 10, 26, 10, 0, 0, 0, 13, 'I', 'H', 'D', 'R' };
+  u32 w, h;
+  if (n < 57 || memcmp(b, head, 16)) return "it is no PNG picture";
+  for (u32 i = 8; ; ) {                                /* part by part up to its end; what some programs put behind that does not matter */
+    if (n - i < 12) return "it is not whole";
+    u32 k = (u32)b[i] << 24 | (u32)b[i + 1] << 16 | (u32)b[i + 2] << 8 | b[i + 3];
+    if (k > n - i - 12) return "it is not whole";
+    if (!memcmp(b + i + 4, "IEND", 4)) break;
+    i += 12 + k;
+  }
+  w = (u32)b[16] << 24 | (u32)b[17] << 16 | (u32)b[18] << 8 | b[19]; h = (u32)b[20] << 24 | (u32)b[21] << 16 | (u32)b[22] << 8 | b[23];
+  if (!w || !h || w > 4096 || h > 4096 || w * h > PICTURE_MOST) return "it has too many points, 4 million are the most";
+  return 0;
+}
+
+static u8 *picture_read(const wchar_t *w, u32 *n)      /* 0: not there, or too large to be read at all */
+{
+  WIN32_FIND_DATAW f;
+  DWORD got = 0;
+  HANDLE h = FindFirstFileW(w, &f);
+  *n = 0;
+  if (h == INVALID_HANDLE_VALUE) return 0;
+  FindClose(h);
+  if (f.nFileSizeHigh || f.nFileSizeLow > PICTURE_MOST) { LOGE("[stick] %S is too large, 4 MB are the most", w); return 0; }
+  u8 *b = (u8 *)ihu_read_file(w, &got);
+  *n = got;
+  if (!b) LOGE("[stick] %S cannot be read", w);
+  return b;
+}
+
+static void picture_take(const wchar_t *stick)
+{
+  wchar_t w[320], old[320];
+  u32 n, m;
+  DWORD put = 0;
+  wsprintfW(w, L"\\%s\\%s\\car.png", stick, APP_FOLDER);
+  u8 *b = picture_read(w, &n), *was = 0;
+  if (!b) return;
+  const char *wrong = picture_wrong(b, n);
+  if (wrong) { LOGE("[stick] car.png cannot be used: %s", wrong); ihu_free(b); return; }
+  const int had = g_set.car_file, next = had == 1 ? 2 : 1;
+  picture_path(old, (u32)had);
+  if (had) was = picture_read(old, &m);
+  int same = was && m == n && !memcmp(was, b, n);      /* a stick that stays in the car: not written again at every start */
+  if (was) ihu_free(was);
+  if (same) { ihu_free(b); return; }
+  picture_path(w, (u32)next);
+  HANDLE h = CreateFileW(w, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+  if (h != INVALID_HANDLE_VALUE) { WriteFile(h, b, n, &put, 0); FlushFileBuffers(h); CloseHandle(h); }
+  ihu_free(b);
+  LOG("[stick] car.png taken over, %u of %u bytes", put, n);
+  if (put != n) { DeleteFileW(w); return; }
+  g_set.car_file = next; g_set.car_home = 1;           /* who brings a picture wants to see it */
+  settings_save(); settings_taken++;
+  if (had) DeleteFileW(old);
+}
+
 static void take_from(const wchar_t *stick)
 {
+  picture_take(stick);
   static const wchar_t *const pairs[][2] = { { L"headunit.crt", L"headunit.key" }, { L"identity-cert.pem", L"identity-key.pem" } };
   fetch(stick, L"settings.txt", L"settings.txt");
   for (int i = 0; i < 2; i++) {

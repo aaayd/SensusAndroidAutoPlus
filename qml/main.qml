@@ -129,6 +129,9 @@ Item {
     property int fixedPicture: 0                    // 1: the picture is on an IHU 3.0's video plane, 1280x720 or 1920x1080, always at 30
     property int mapArea: 0                         // how much of the live map the driver display's theme leaves free: 0 as the car's own, 1 larger, 2 all of it
     property int picturesAhead: 4                   // how many pictures the phone sends over a cable before an answer; fewer is quicker to the touch
+    property int carHome: 0                        // 1: the small view has the clock and the car until the phone's picture comes
+    property int carPicture: 0                     // data/car1.png or car2.png: the user's own picture of it, 0: there is none
+    property string tongue: ""                     // "lt": the language of these pages, for the date
     property int pages: 0                          // 1: these pages although the phone's picture could be shown, from the small view's gear
 
     signal fullScreenAsked()
@@ -230,11 +233,12 @@ Item {
         x: plane.safeX + 28; y: plane.freeY + 16; width: plane.safeWidth - 56; height: plane.safeY + plane.safeHeight - plane.freeY - 32
         property bool live: plane.stage === 6
         property bool song: live && plane.songTitle !== ""
+        property bool home: plane.carHome === 1 && !live && !plane.lacking && plane.videoBad === 0 && height >= 280      // what is missing or broken is said as ever
         MouseArea { anchors.fill: parent; onClicked: plane.openFull() }
         Turn { visible: tile.live && plane.guiding === 1; width: parent.width - 108; height: tile.song ? parent.height - 130 : parent.height; large: 60 }
         Item {                                     // the logo in its ring, what is going on, and whose sound plays
             id: brief
-            visible: !(tile.live && plane.guiding === 1)
+            visible: !tile.home && !(tile.live && plane.guiding === 1)
             width: parent.width; height: tile.song ? parent.height - 124 : parent.height
             property bool ringed: !plane.lacking && height >= 150
             Ring {
@@ -274,7 +278,8 @@ Item {
         }
         Song { visible: tile.song; anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
                height: 110 }
-        Knob { objectName: "gear"; strong: true; width: 92; height: 92; sign: "settings"; anchors { right: parent.right; top: parent.top } onHit: plane.openSettings() }
+        HomeCar { objectName: "homeCar"; visible: tile.home; anchors.fill: parent; onHit: plane.openFull() }
+        Knob { objectName: "gear"; visible: !tile.home; strong: true; width: 92; height: 92; sign: "settings"; anchors { right: parent.right; top: parent.top } onHit: plane.openSettings() }
     }
 
     // ---- in full screen, as long as there is no picture ----
@@ -482,7 +487,11 @@ Item {
                         MouseArea { anchors.fill: parent; onClicked: addressKeys.open(plane.hotspot) }
                     }
                 }
-                Flip { objectName: "microphone"; visible: !plane.mic; width: parent.width; height: rows.cardHeight; name: "Microphone"; now: plane.mic; onPicked: plane.command(7, value) }      // only for who had it off: else there is no way back
+                Row {
+                    width: parent.width; spacing: parent.spacing
+                    Flip { objectName: "carHome"; width: plane.mic ? parent.width : (parent.width - parent.spacing) / 2; height: 84; name: "Clock and car"; hint: "Small view"; now: plane.carHome; onPicked: plane.command(60, value) }
+                    Flip { objectName: "microphone"; visible: !plane.mic; width: (parent.width - parent.spacing) / 2; height: 84; name: "Microphone"; now: plane.mic; onPicked: plane.command(7, value) }      // only for who had it off: else there is no way back
+                }
             }
             Column {
                 objectName: "driverRows"; visible: plane.side === 1

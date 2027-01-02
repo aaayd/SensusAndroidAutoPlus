@@ -95,6 +95,8 @@ typedef struct {
   char language[16];                                   /* "pl": of the app's texts, see lang.c. "": by itself. settings.txt only */
   int carlife;                                         /* 1: connect to a phone's CarLife+ / CarWith / Car+ (Wi-Fi) instead of Android Auto */
   int carlife_nonce;                                   /* 0: "2.0;" + 32 hex digits (Car+, CarWith); 1: "2.0;yyyy-MM-dd-HH-mm-ss" (CarLife) */
+  int car_home;                                        /* 1: until the phone's picture comes the small view has the clock and a picture of the car, the user's own from a stick or the drawn one. As it comes */
+  int car_file;                                        /* 1 or 2: data\car1.png or car2.png is the user's own picture of the car, 0: there is none. Written by log.c */
 } settings;
 extern settings g_set;
 void settings_load(void);
@@ -104,6 +106,7 @@ int settings_text(const char *text, u32 n);            /* takes over what is in 
 
 /* ---- lang.c ---- */
 void lang_load(void);                                  /* once, after the settings and before there are other threads */
+const char *lang_name(void);                           /* "lt": of the file that is used, "" for English */
 const char *lang_words(void);                          /* all of them, for the pages; asked for once */
 const char *tr(const char *english);                   /* in the user's language; the English itself where there is no translation */
 

@@ -201,6 +201,8 @@ The phone is not connected to the car's Bluetooth: calls will not go through the
 Don't show again = Nie pokazuj więcej
 OK = OK
 Call warning = Ostrzeżenie o rozmowach
+Clock and car = Zegar i auto
+Small view = Mały widok
 On = Włączone
 AA = AA
 How to connect = Jak połączyć

@@ -82,7 +82,8 @@ LOOKS = [("no certificate", dict(identity=3)), ("a wrong one", dict(identity=2))
          ("CarLife, connected", dict(stage=6, connected=1, carlife=1)), ("CarLife, whose sound", dict(stage=6, connected=1, carAudio=1, carlife=1)), ("CarLife, how to connect", dict(asking=4, carlife=1)), ("CarLife, tile", dict(SMALL, stage=6, connected=1, carlife=1))]
 heads = ["Starting", "Connect your phone", "Phone found", "Phone connected", "Phone connected over Wi-Fi", "This is an iPhone", "This device has no serial number", "The phone does not switch to Android Auto", "No certificate could be loaded",
          "Greeting the phone", "Securing the connection", "Waiting for the phone's consent", "Telling the phone about this screen", "Opening the channels", "Disconnected", "It did not work"]
-qml = "".join(source("qml", f) for f in os.listdir(os.path.join(HERE, "qml")) if f.endswith(".qml")); signs = set(literals(re.search(r"words\[AA_SIGNS\] = \{(.*?)\}", source("src", "dim.c"), re.S).group(1)))
+qml = "".join(source("qml", f) for f in os.listdir(os.path.join(HERE, "qml")) if f.endswith(".qml")); qml = re.sub(r"property bool told: .*", "", qml)      # texts that are only compared with, not shown
+signs = set(literals(re.search(r"words\[AA_SIGNS\] = \{(.*?)\}", source("src", "dim.c"), re.S).group(1)))
 details = sorted(t for t in texts - set(heads) - signs if len(t) > 6 and '"%s"' % t not in qml and "%" not in t and t not in ("no answer", "no way there", "failed", "this unit's firewall does not permit it"))
 
 
