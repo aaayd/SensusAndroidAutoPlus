@@ -243,6 +243,9 @@ public:
       break;
     }
     case 32: g_set.map_smooth = v != 0; break;         /* an IHU 3.0's live map; when it is opened next */
+    case 45: if (v < 0 || v > 1) return; g_set.hud_way = v; hud_dare(); hud_start(); break;      /* by the helper, or by the queue; at once */
+    case 43: if (v < BAND_NOTHING || v > BAND_TURN) return; g_set.hud_band = v; break;      /* what the car's own line below the map has; at once */
+    case 44: if (v < -1 || v > 120) return; g_set.hud_seconds = v; break;      /* how long before a turn it is there; at once */
     case 31: session_map_pinch(v > 0); return;         /* the test with live_map_touch */
     case 35: g_set.keep_radio = v == 2 ? 2 : v != 0; if (v) { radio_dare(); radio_start(); } break;      /* at once: the next time the phone wants the sound */
     case 39: if (v == 2) { g_set.calls_quiet = 1; break; } warn_gone = 1; return;      /* the warning about calls: 1 away for this phone's stay, 2 not again */
@@ -495,7 +498,7 @@ private:
     dim_cover_file(cover, sizeof cover);
     if (!same(cover, cover_said)) { set("cover", cover); memcpy(cover_said, cover, sizeof cover); }
     if (u.sign != said.sign) set("sign", u.sign);
-    if (u.guiding != said.guiding) set("guiding", u.guiding);
+    if (u.guiding != said.guiding) set("guiding", u.guiding != 0);
     {
       if (!u.projecting) warn_gone = 0;                /* the next phone is told anew */
       int w = !g_set.calls_quiet && !warn_gone && u.projecting && session_calls_missing();
@@ -508,6 +511,8 @@ private:
     static int small_said = 0, view_said = -1;
     if (car_small_display() != small_said) { small_said = car_small_display(); set("smallDisplay", small_said); }
     static int room_said = 0;
+    static int hud_said = 0;
+    if (hud_trouble() != hud_said) { hud_said = hud_trouble(); set("hudTrouble", hud_said); }
     if (session_map_low() != room_said) { room_said = session_map_low(); set("songRoom", room_said); }
     if (car_display_view() != view_said) { view_said = car_display_view(); set("mapView", view_said); }
     if (net_waits() != told_waits) { told_waits = net_waits(); set("byItself", told_waits); }
@@ -535,7 +540,7 @@ private:
   {
     set("songCover", g_set.song_cover);
     told_size = resolution(); told_taken = settings_taken;
-    set("resolution", resolution()); set("fps", g_set.fps); set("size", g_set.size); set("dpi", g_set.dpi); set("dpiNormal", session_dpi_normal()); set("oldUnit", ihu30()); set("mapHeld", plane_held() || (old_unit() && clusterout_held())); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display); set("map", g_set.map); set("fullScreen", g_set.full); set("transparency", g_set.card_transparency); set("picturesAhead", g_set.unacked); set("mapArea", g_set.live_area); set("voiceSource", g_set.guidance_source); set("voiceVolume", g_set.voice_volume); set("turnPictures", g_set.turn_pictures); set("carPosition", g_set.car_position); set("hudGuidance", g_set.hud_guidance); set("turnCard", g_set.map_card); set("oldUnit30", old_unit()); set("fixedPicture", video_plane()); set("mapWidth", g_set.live_w); set("mapHeight", g_set.live_h);
+    set("resolution", resolution()); set("fps", g_set.fps); set("size", g_set.size); set("dpi", g_set.dpi); set("dpiNormal", session_dpi_normal()); set("oldUnit", ihu30()); set("mapHeld", plane_held() || (old_unit() && clusterout_held())); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display); set("map", g_set.map); set("fullScreen", g_set.full); set("transparency", g_set.card_transparency); set("picturesAhead", g_set.unacked); set("mapArea", g_set.live_area); set("voiceSource", g_set.guidance_source); set("voiceVolume", g_set.voice_volume); set("turnPictures", g_set.turn_pictures); set("carPosition", g_set.car_position); set("hudGuidance", g_set.hud_guidance); set("hudWay", g_set.hud_way); set("hudBand", g_set.hud_band); set("hudSeconds", g_set.hud_seconds); set("turnCard", g_set.map_card); set("oldUnit30", old_unit()); set("fixedPicture", video_plane()); set("mapWidth", g_set.live_w); set("mapHeight", g_set.live_h);
     set("carlife", g_set.carlife);
     set("version", APP_VERSION);
     if (!words_said) { words_said = true; set("wording", lang_words()); }

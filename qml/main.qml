@@ -106,13 +106,17 @@ Item {
     property int songAlone: 0                      // 1: and no map, the song alone
     property int songCover: 0                      // the song alone: 0 on plain ground, 1 on its own cover, blurred
     property int songRoom: 0                       // 1: the phone that is connected keeps its map above the song's place; -1: there is no room for one, and connecting anew makes none
-    property int side: 0                           // the settings' two pages. 0: the center screen, 1: the driver display
+    property int side: 0                           // the settings' pages. 0: the center screen, 1: the driver display, 2: the head-up display, there while that is on
     property int transparency: 20                  // of the card with the next turn on that live map, in percent
     property int mapWidth: 0                        // the live map's picture in a size of its own, for a driver display theme that shows more; 0: 640x480
     property int mapHeight: 0
     property int turnCard: 1                        // the next turn on the live map: 0 our card, 1 the one the phone draws itself, 2 none
     property int mapZoom: 100                       // of the live map, in percent: more is nearer
     property int mapTouch: 0                        // 1: a test, the zoom is two buttons that send a pinch to the phone at once
+    property int hudWay: 0                          // 0: by the helper in the car's program, 1: by the queue of the car's own navigation. The next three are for 1
+    property int hudSeconds: 10                     // a turn is there from so many seconds before it on; 0: always, -1: by the car's speed
+    property int hudBand: 0                         // what the car's own line below the live map has. 0 and 1: nothing, in two ways, 2: the arrival, 3: the next turn
+    property int hudTrouble: 0                      // why nothing is on the head-up display, see hud_trouble in unit.h
     property int hudGuidance: 0                     // 1: the next turn on the windscreen's head-up display, in a car that has one
     property int carPosition: 0                     // 1: the phone is offered the position from the car's own GPS; not on an IHU 3.0
     property int turnPictures: 1                    // 1: a roundabout is shown with the navigation app's own picture
@@ -447,9 +451,10 @@ Item {
             Rectangle {                            // which display the settings below are for
                 width: parent.width; height: 68; radius: 34; color: plane.card
                 Repeater {
-                    model: ["Center screen", "Driver display"]
+                    id: sides
+                    model: plane.hudGuidance === 1 && plane.oldUnit30 === 0 ? ["Center screen", "Driver display", "Head-up"] : ["Center screen", "Driver display"]
                     Rectangle {
-                        x: 4 + index * (parent.width - 8) / 2; y: 4; width: (parent.width - 8) / 2; height: 60; radius: 30; color: plane.side === index ? plane.chosen : "transparent"
+                        x: 4 + index * (parent.width - 8) / sides.count; y: 4; width: (parent.width - 8) / sides.count; height: 60; radius: 30; color: plane.side === index ? plane.chosen : "transparent"
                         Text { anchors.centerIn: parent; text: plane.tr(modelData); color: plane.side === index ? plane.overChosen : plane.soft; font.pixelSize: 27 }
                         MouseArea { anchors.fill: parent; onClicked: plane.side = index }
                     }
@@ -507,7 +512,18 @@ Item {
                     objectName: "turnCard"; visible: rows.mapped; width: parent.width; height: 80
                     Choice { width: parent.width; height: 80; name: "Turn by turn"; values: [2, 1, 0]; texts: ["Off", "App", "Ours"]; now: plane.turnCard; onPicked: plane.command(25, value) }
                 }
-                Flip { objectName: "hudGuidance"; width: parent.width; height: 84; name: "Head-up display"; hint: "The next turn, in a car that has one"; now: plane.hudGuidance; onPicked: plane.command(29, value) }
+                Flip { objectName: "hudGuidance"; width: parent.width; height: 84; name: "Head-up display"; hint: ["The next turn, in a car that has one", "Stopped after a restart. Turn off and on to retry.", "The car does not answer. Turn off and on to retry.", "The car says it has none", "The car is not ready for it yet"][plane.hudTrouble]; now: plane.hudGuidance; onPicked: plane.command(29, value) }
+            }
+            Column {                               // how the next turn comes on the head-up display
+                objectName: "hudRows"; visible: plane.side === 2
+                width: parent.width; spacing: 12
+                Card {
+                    width: parent.width; height: 168
+                    Choice { width: parent.width; height: 88; name: "Method"; values: [0, 1]; texts: ["Helper", "Messages"]; now: plane.hudWay; onPicked: { if (value !== now) plane.command(45, value); } }
+                    Text { x: 24; y: 88; width: parent.width - 48; height: 68; wrapMode: Text.WordWrap; text: plane.hudWay === 1 ? plane.tr("The car's own navigation messages. Nothing is loaded into the car's program.") : plane.tr("A small library in the car's own program."); color: plane.soft; font.pixelSize: 22 }
+                }
+                Card { visible: plane.hudWay === 1; width: parent.width; height: 88; Choice { width: parent.width; height: 88; name: "Turn appears"; values: [0, 30, 20, 10, -1]; texts: ["Always", "30 s", "20 s", "10 s", "Auto"]; now: plane.hudSeconds; onPicked: { if (value !== now) plane.command(44, value); } } }
+                Card { visible: plane.hudWay === 1 && rows.mapped; width: parent.width; height: 88; Choice { width: parent.width; height: 88; name: "Volvo's bar"; values: [0, 1, 2, 3]; texts: ["Empty 1", "Empty 2", "Arrival", "Turn"]; now: plane.hudBand; onPicked: { if (value !== now) plane.command(43, value); } } }
             }
         }
 

@@ -148,7 +148,7 @@ out:
   if (stage == AA_VERSION) dim_cover(0, 0);            /* the last song belongs to the last session */
   lock_in(&ui_lk);
   ui.stage = stage;
-  if (stage != AA_RUNNING) ui.projecting = ui.guiding = ui.playing = ui.exit = ui.exit_angle = ui.lanes[0] = 0;
+  if (stage != AA_RUNNING) ui.projecting = ui.guiding = ui.playing = ui.exit = ui.exit_angle = ui.leaving = ui.lanes[0] = ui.arrival[0] = 0, ui.distance_m = -1;
   if (stage == AA_VERSION) ui.title[0] = ui.artist[0] = ui.album[0] = 0, ui.at = ui.lasts = 0;
   lock_out(&ui_lk);
 }
@@ -175,6 +175,8 @@ static void on_aac(void *c, const u8 *p, u32 n) { (void)c; sound_aac(p, n); }
 
 static int turn_ours, turn_refused, turn_proven;                    /* the next turn on the driver display's map is ours to show; the phone would not have it */
 int session_turn_ours(void) { return turn_ours; }
+static volatile int corner_x, corner_y;
+void session_map_corner(int *x, int *y) { *x = corner_x; *y = corner_y; }
 static volatile int map_low;                           /* 1: this phone keeps its map above the song's place; -1: there is no room for the song at all; 0: it was not asked to */
 int session_map_low(void) { return map_over ? 0 : map_low; }
 int session_song_fits(void) { return map_low >= 0 && !map_over; }      /* Music switched on in a session that began without it: the song is there at once, over the map's lower edge, and from the next connection on the map is above it */
@@ -215,18 +217,19 @@ static void on_event(void *c, int e, int a, int b, const char *t)
   case AA_EV_EXIT: lock_in(&ui_lk); ui.exit = b >= 1 && b <= 360 ? a : 0; ui.exit_angle = b >= 1 && b <= 360 ? b : 0; other_exit = 1;      /* a number without an angle is not shown, nor an arrow drawn from it: Waze's is not the exit */ lock_out(&ui_lk); break;
   case AA_EV_TURN:                                     /* how far it was to the last turn is not left standing beside a new one. Some phones say how far first, and then which turn */
     lock_in(&ui_lk);
-    if ((a != ui.sign || other_exit || !str_eq(ui.turn, t)) && GetTickCount() - far_at > 100) ui.distance[0] = 0;
+    if ((a != ui.sign || other_exit || ui.leaving != (b == 3) || !str_eq(ui.turn, t)) && GetTickCount() - far_at > 100) ui.distance[0] = 0, ui.distance_m = -1, ui.seconds = 0;
     other_exit = 0;
-    put(ui.turn, sizeof ui.turn, t); ui.sign = a; ui.guiding = b;
-    if (!b) ui.distance[0] = ui.lanes[0] = 0, ui.exit = ui.exit_angle = 0;
+    put(ui.turn, sizeof ui.turn, t); ui.sign = a; ui.leaving = b == 3; ui.guiding = b == 3 ? 1 : b;
+    if (!b) ui.distance[0] = ui.lanes[0] = ui.arrival[0] = 0, ui.exit = ui.exit_angle = ui.seconds = 0, ui.distance_m = -1;
     lock_out(&ui_lk);
     break;
-  case AA_EV_DISTANCE: lock_in(&ui_lk); put(ui.distance, sizeof ui.distance, t); far_at = GetTickCount(); lock_out(&ui_lk); break;
+  case AA_EV_DISTANCE: lock_in(&ui_lk); put(ui.distance, sizeof ui.distance, t); ui.distance_m = a; ui.seconds = a < 0 && b <= 5 ? -1 : b; far_at = GetTickCount(); lock_out(&ui_lk); break;
   case AA_EV_SONG:
     lock_in(&ui_lk);
     if (!a && ui.title[0] && !str_eq(ui.title, t)) { if (ui.at) last_song = ui.at, last_song_at = GetTickCount(); ui.at = 0; }      /* the next song: how far it is comes a second later, and until then the last one's stood there */
     if (a == 3) ui.lasts = b; else if (a == 2) put(ui.album, sizeof ui.album, t); else if (a) put(ui.artist, sizeof ui.artist, t); else put(ui.title, sizeof ui.title, t); lock_out(&ui_lk); break;
   case AA_EV_LANES: lock_in(&ui_lk); put(ui.lanes, sizeof ui.lanes, t); lock_out(&ui_lk); break;
+  case AA_EV_ARRIVAL: lock_in(&ui_lk); put(ui.arrival, sizeof ui.arrival, t); lock_out(&ui_lk); break;
   case AA_EV_PLAYING:
     sound_playing(a);
     lock_in(&ui_lk); ui.playing = a;
@@ -421,6 +424,10 @@ void session_open(int wireless)
       }
       LOG("[session] music on the live map: %s, %d of %d rows covered above and %d below", song ? "below it" : "no room for the song", c.map_edge_top, high, c.map_edge_y);
     }
+    /* The car's own line for the next turn (hudqueue.c) covers the plane from row 374 on (on photographs), and both apps draw the arrival along the lower edge, some 45 rows high. That
+     * has to be above it, with the turn in the line and with nothing in it: then it is there all the same, and black. With the arrival in it the phone's own is to be under it all */
+    int line = hud_line() && !song && !g_set.live_area && g_set.live_edge_y < 0 ? hud_band() == BAND_ARRIVAL ? 60 : 110 : 0;
+    if (line) { LOG("[session] the car has a line of its own below the live map: %d rows are covered instead of %d", line, c.map_edge_y); c.map_edge_y = line; }
     if (t_ours) { if (c.map_edge_top < card) c.map_edge_top = card; c.protocol = 43; }      /* the lowest that leaves the card out. From 5.0 on other things change as well */
     else if (c.protocol < 6) c.protocol = 6;           /* 1.1 knows nothing of displays; aasdk, which has their fields, asks for 1.6 */
   }
@@ -428,6 +435,7 @@ void session_open(int wireless)
    * down on its bar (the phone's app 18.2, read). 3.2 to 3.4 said 4.3 with our turn card, which was as it came then; since 3.5.0 the card is the navigation app's and
    * 1.6 was said, without the button. protocol_plain = 1 in settings.txt: as from 3.5.0 to 3.8.22 */
   if (!g_set.plain_protocol && !turn_refused && c.protocol < 43) c.protocol = 43;      /* a phone that refuses 4.3 is asked with 1.x the next time, as with our card */
+  corner_x = c.map_edge_x; corner_y = c.map_edge_top;
   map_low = song ? 1 : g_set.map_song && wide ? -1 : 0;
   c.map_touch = wide && g_set.live_touch;
   aac_asked = c.aac = wireless && g_set.wifi_aac && !aac_refused;
@@ -447,7 +455,7 @@ void session_open(int wireless)
   LOG("[session] a new one, %s: %dx%d at %d, of which %dx%d from %d,%d is shown on %dx%d, %d dpi", wireless ? "over Wi-Fi" : "on the cable", w, h, c.fps, uw, uh, cx, cy, g_set.full_w, g_set.full_h, c.dpi);
   LOG("[session] with: driver display %d, its map %d (%s), protocol %d, small layout %d, microphone %d, wireless %d, take over %d, %d pictures ahead, music %s, IHU 3.0 %d, OpenMAX %s", g_set.display, g_set.map,
       !c.map_dpi ? "not offered" : ours_map ? "in the car's own way" : wide ? "live" : "still", c.protocol, g_set.small_layout, g_set.mic, g_set.wireless, g_set.take_over, c.unacked, c.aac ? "as AAC" : "plain", ihu30(), old_unit() ? "no" : "yes");
-  lock_in(&ui_lk); ui.phone[0] = ui.turn[0] = ui.distance[0] = ui.title[0] = ui.artist[0] = 0; ui.projecting = ui.guiding = ui.playing = ui.sign = ui.exit = ui.exit_angle = ui.at = ui.lasts = 0; lock_out(&ui_lk);
+  lock_in(&ui_lk); ui.phone[0] = ui.turn[0] = ui.distance[0] = ui.title[0] = ui.artist[0] = 0; ui.projecting = ui.guiding = ui.playing = ui.sign = ui.exit = ui.exit_angle = ui.leaving = ui.at = ui.lasts = 0; ui.distance_m = -1; lock_out(&ui_lk);
   video_start(w, h, cx, cy, uw, uh);
   lock_in(&lk);
   by_air = wireless;

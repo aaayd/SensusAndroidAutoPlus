@@ -88,3 +88,52 @@ void round_icon(unsigned char *to, int side, int cw, int bearing)
     to[y * N + x] = (unsigned char)(hit * 255 / 9);
   }
 }
+
+int round_read(const unsigned char *gray, int w, int h, int cx, int cy, int size)
+{
+  int half = 18 * size / 100 + 2, x0 = cx - half, y0 = cy - half, x1 = cx + half, y1 = cy + half, all = (2 * half + 1) * (2 * half + 1);
+  unsigned short many[256] = { 0 };
+  if (size < 50 || size > 250 || x0 < 0 || y0 < 0 || x1 >= w || y1 >= h) return -1;
+  for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) many[gray[y * w + x]]++;
+  int ground = 0, strong = 0, n = many[0];
+  while (n * 2 < all) n += many[++ground];                             /* the one in the middle: more than half of the square is ground */
+  unsigned short far[256] = { 0 };
+  for (int i = 0; i < 256; i++) far[i < ground ? ground - i : i - ground] += many[i];
+  for (strong = 255, n = far[255]; strong && n < 10; ) n += far[--strong];      /* how strong the arrow is: not by a single point */
+  if (strong < 80) return -1;
+#define OFF(x, y) (gray[(y) * w + (x)] < ground ? ground - gray[(y) * w + (x)] : gray[(y) * w + (x)] - ground)
+#define LIT(x, y) (OFF(x, y) * 100 > strong * 15)                      /* the ring is fainter where the way does not go along it */
+#define BRIGHT(x, y) (OFF(x, y) * 100 > strong * 62)
+
+  /* the ring, in halves of a point */
+  int best = 0, bx = 0, by = 0, br = 0, same = 0, about = 12 * size / 100;
+  for (int r = 8 * size / 100; r <= 14 * size / 100 + 1; r++) for (int y = 2 * cy - about; y <= 2 * cy + about; y++) for (int x = 2 * cx - about; x <= 2 * cx + about; x++) {
+    int hole = 0, lit = 0;
+    if (LIT(x / 2, y / 2)) continue;
+    for (int i = 0; i < 360; i += 45) { int a = (x + 1) / 2, b = (y + 1) / 2, u = r * 40 / 100; a = (x + u * isin(i) / 1024 + 1) / 2; b = (y + u * icos(i) / 1024 + 1) / 2; hole += !LIT(a, b); }
+    if (hole < 8) continue;
+    for (int i = 0; i < 360; i += 12) { int a = (x + r * isin(i) / 1024 + 1) / 2, b = (y + r * icos(i) / 1024 + 1) / 2; if (a >= x0 && b >= y0 && a <= x1 && b <= y1) lit += LIT(a, b); }
+    if (lit < 28 || lit < best) continue;
+    if (lit > best) { best = lit; bx = by = br = same = 0; }
+    bx += x; by += y; br += r; same++;                                 /* several do as well: the middle of them */
+  }
+  if (!best) return -1;
+  bx = (bx * 2 / same + 1) / 2; by = (by * 2 / same + 1) / 2; br = (br * 2 / same + 1) / 2;
+
+  /* what is drawn strongly outside of it: the way in, and the arrow */
+  int in = 0, out = 0, sx = 0, sy = 0;
+  for (int pass = 0, way = 0, with = 0; ; pass++) {
+    int dx = isin(way), dy = -icos(way);
+    for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
+      int a = 2 * x - bx, b = 2 * y - by, d = a * a + b * b;
+      if (d * 4 <= br * br * 9 || !BRIGHT(x, y)) continue;             /* from one and a half times its radius on */
+      if (b > 0 && (a < 0 ? -a : a) * 100 <= br * 60) { in += !pass; continue; }
+      if (!pass) { out++; sx += a; sy += b; continue; }
+      int along = (a * dx + b * dy) / 1024;
+      with += along > 0 && along * along * 4 >= d;                     /* within 60 degrees of it */
+    }
+    if (pass) return with * 100 < out * 85 || (way > 150 && way < 210) ? -1 : way;      /* one that goes back lies on the way in: that is not to be told apart */
+    if (in * 10000 < 5 * size * size || out * 10000 < 15 * size * size) return -1;
+    for (int i = 0, most = -1; i < 360; i++) { int along = (sx * isin(i) - sy * icos(i)) / 1024; if (along > most) { most = along; way = i; } }
+  }
+}

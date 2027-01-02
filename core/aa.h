@@ -20,17 +20,19 @@ enum aa_event {
   AA_EV_AUDIO,                                         /* a: stream, b: 1 starts, 0 stops */
   AA_EV_AUDIO_FOCUS,                                   /* a: 1 gain, 2 for a moment, 3 for a moment and others may go on softly, 4 release */
   AA_EV_MIC,                                           /* a: 1 open, 0 close */
-  AA_EV_TURN,                                          /* a: aa_sign, b: 1 the phone guides, 0 it does not, text: what to do, or the street */
-  AA_EV_DISTANCE,                                      /* text: how far it is to there, "350 m" */
+  AA_EV_TURN,                                          /* a: aa_sign, b: 1 the phone guides, 2 it names the start of a route, 3 this is the way out of the roundabout that one is in, 0 it does not guide, text: what to do, or the street */
+  AA_EV_DISTANCE,                                      /* a: metres to there, -1: not known. b: seconds to there, as the phone reckons, 0: not told. text: how far it is, "350 m" */
   AA_EV_SONG,                                          /* a: 0 the title, 1 who plays it, 2 the album, text; 3 how long it is, b: in s, 0: not said. That one comes first */
   AA_EV_PLAYING,                                       /* a: 1 it plays, 0 it does not, b: how far into the song it is, in s. Each second while it plays */
   AA_EV_MAP,                                           /* a: 1 the small map starts, 0 it stops */
   AA_EV_LANES,                                         /* text: the lanes before the next turn, from the left, a space between them. Of a lane each arrow, 1 to 9 (LaneShape:
                                                           straight, then left and right of slight, normal, sharp, U-turn; 0 unknown), and 'A' + this if it is one to take: "4 B1 B".
                                                           "": none. Only when it changes; an AA_EV_TURN with b 0 ends them too. */
-  AA_EV_EXIT                                           /* a: the next turn is a roundabout that is left at this exit, 0: it is not, or the phone does not say. b: the angle the phone gave
+  AA_EV_EXIT,                                          /* a: the next turn is a roundabout that is left at this exit, 0: it is not, or the phone does not say. b: the angle the phone gave
                                                           with it, 1 to 360, 0: none, as with most. Before its AA_EV_TURN,
                                                           and only when it changes; an AA_EV_TURN with b 0 ends it too */
+  AA_EV_ARRIVAL                                        /* text: when one is there and how far that is yet, as the phone writes both: "19:34 · 5,2 km". a: the seconds until then. Only when the text
+                                                          changes; an AA_EV_TURN with b 0 ends it too */
 };
 enum aa_sign { AA_SIGN_NONE, AA_SIGN_STRAIGHT, AA_SIGN_LEFT, AA_SIGN_RIGHT, AA_SIGN_SLIGHT_LEFT, AA_SIGN_SLIGHT_RIGHT, AA_SIGN_SHARP_LEFT, AA_SIGN_SHARP_RIGHT,
                AA_SIGN_U_LEFT, AA_SIGN_U_RIGHT, AA_SIGN_FORK_LEFT, AA_SIGN_FORK_RIGHT, AA_SIGN_MERGE, AA_SIGN_ROUND_LEFT, AA_SIGN_ROUND_RIGHT, AA_SIGN_FERRY,

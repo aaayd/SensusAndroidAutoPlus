@@ -95,7 +95,13 @@ typedef struct {
   char language[16];                                   /* "pl": of the app's texts, see lang.c. "": by itself. settings.txt only */
   int carlife;                                         /* 1: connect to a phone's CarLife+ / CarWith / Car+ (Wi-Fi) instead of Android Auto */
   int carlife_nonce;                                   /* 0: "2.0;" + 32 hex digits (Car+, CarWith); 1: "2.0;yyyy-MM-dd-HH-mm-ss" (CarLife) */
+  int hud_way;                                         /* how the turn comes on the head-up display. 0, as it comes: by the helper in DIMManager (hud.c); 1: by messages in the queue of the car's own navigation (hudqueue.c). Not on an IHU 3.0. The next three are for 1 only */
+  int hud_seconds;                                     /* a turn is on the displays from so many seconds before it on, by the phone's reckoning, or from the metres of that at 50 km/h, whichever is first. -1: by the car's speed. 0: always */
+  int hud_band;                                        /* with a live map: what the car's own line below that map has, see BAND_NOTHING */
+  int hud_lanes;                                       /* 1, as it comes: the lanes too, below the arrow on the head-up display. settings.txt only */
 } settings;
+/* hud_band. Nothing, in two ways: the words are sent empty, or left out. The time of arrival, for a car that keeps its line there all the same, as it covers the phone's. Or the next turn, which is on the map and on the windscreen already */
+enum { BAND_NOTHING, BAND_LEFT_OUT, BAND_ARRIVAL, BAND_TURN };
 extern settings g_set;
 void settings_load(void);
 void settings_save(void);
@@ -218,11 +224,12 @@ void session_screen(int ours);                         /* the picture can be see
 void session_part(int part);                           /* how much of its height, from the top, in 1/10000: the small view is wide, and the phone is asked to fit into it */
 
 enum { ID_GOOD = 1, ID_UNUSABLE, ID_MISSING };         /* 0: not looked yet */
-typedef struct { int stage, video_bad, connected, projecting, stock_app, identity, sign, guiding, playing, exit, exit_angle, at, lasts;      /* at, lasts: of the song, in s; 0: not said. exit: of the roundabout, 0: none. exit_angle: the angle its exit is drawn at, 1..360, the phone's; 0: it gave none, and then no exit is named or drawn */
-                 char head[80], detail[400], turn[170], distance[60], title[170], artist[170], album[170], phone[120], lanes[64]; } ui_state;
+typedef struct { int stage, video_bad, connected, projecting, stock_app, identity, sign, guiding, leaving /* 1: the turn is the way out of the roundabout one is in */, playing, exit, exit_angle, distance_m /* -1: not known */, seconds /* to the turn, 0: not told, -1: not known yet */, at, lasts;      /* at, lasts: of the song, in s; 0: not said. exit: of the roundabout, 0: none. exit_angle: the angle its exit is drawn at, 1..360, the phone's; 0: it gave none, and then no exit is named or drawn */
+                 char head[80], detail[400], turn[170], distance[60], title[170], artist[170], album[170], phone[120], lanes[64], arrival[64] /* see AA_EV_ARRIVAL */; } ui_state;
 void session_ui(ui_state *u);
 void ui_far(char *to, int cap, const ui_state *u);     /* how far, and the exit of a roundabout: "350 m, exit 2" */
 void session_plain_sound(const char *why);             /* the AAC cannot be used: plain samples from now on, and the phone is asked once more */
+void session_map_corner(int *x, int *y);               /* where the part of the live map begins that the phone is told is free: its card with the next turn is there */
 int session_turn_ours(void);                            /* 1: the phone leaves the next turn out of its map on the driver display, and we show it */
 int session_map_low(void); int session_song_fits(void);                             /* -1: there is no room for a song; 1: the phone keeps to the upper part of the live map, as a song may be below it */
 int session_map_light(void);                           /* 1: the live map is to be light now, 0: dark */
@@ -365,6 +372,20 @@ void hud_check(void);                                  /* at the start, as guide
 void hud_dare(void);
 void hud_start(void);                                  /* if the setting asks for it; once */
 void hud_end(void);
+int  hud_fitted(void);                                 /* what the car says: 2, 4 and 5 are head-up displays, 0: none, or not known yet */
+int  hud_helper_shows(void);                           /* 1: the helper has something on the displays */
+
+/* ---- hudqueue.c: the same without a helper, chosen with hud_way ---- */
+int  hud_queued(void);                                 /* 1: the setting asks for it, and this way is the one */
+void hudq_check(void); void hudq_dare(void); void hudq_start(void); void hudq_end(void);      /* as those of hud.c, which call them */
+int  hudq_shows(void);
+enum { HUD_FINE, HUD_HELD, HUD_DEAF, HUD_LACKS, HUD_ABSENT };
+int  hud_trouble(void);                                /* why there is nothing on the head-up display though this way is chosen. HELD: two runs ended badly with it, DEAF: the car's program does not answer; both until the setting is chosen anew. LACKS: the car says it has none, ABSENT: its queue is not there (yet) */
+int  hud_line(void);                                   /* 1: the car draws a line of its own over the lower edge of the live map while a turn of ours is shown */
+int  hud_band(void);                                   /* BAND_...: what is in the car's line below the map now, or would be while the phone guides */
+int  car_speed_kmh(void);                              /* -1: not known, or not asked for */
+void map_top_ask(void);                                /* the upper part of the next live picture is wanted */
+u8  *map_top_take(int *w, int *h);                     /* only its brightness, a byte a point: the caller's to free. 0: not there (yet) */
 
 /* ---- radio.c: the car's source of sound, with keep_radio ---- */
 void radio_start(void);

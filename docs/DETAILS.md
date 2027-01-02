@@ -179,15 +179,43 @@ how exact the position is are not told yet. The log says that a position came (`
 With **Settings → Driver display → Head-up display** (`hud_guidance = 1`; as it comes it is off, and then nothing below happens) the next turn of the phone's route is shown on the windscreen and in the driver display's own guidance:
 the sign, the distance, the road and the lanes, drawn by the car. Before #56 the library never started in a car. It was tested on a PC with the car's own `DIMManager.exe` of an IHU 3.2 and of an IHU 3.0.
 
-It works by putting a small library of ours, `AAProdigyHud.dll`, into the memory of the car's `DIMManager.exe`, and by giving one object there a copy of its table of functions that starts the library on the way (by elliotnash, #56; seen in a 3.2 car by the author, not on a 3.0). Nothing of the car's own code is changed, and all is gone after a restart of the unit. For that reason it is careful:
+There are two ways to it, chosen on the page **Settings → Head-up** that is there while it is on: **Helper**, as it comes, and [**Messages**](#the-head-up-display-by-messages).
+
+**Helper** works by putting a small library of ours, `AAProdigyHud.dll`, into the memory of the car's `DIMManager.exe`, and by giving one object there a copy of its table of functions that starts the library on the way (by elliotnash, #56; seen in a 3.2 car by the author, not on a 3.0). Nothing of the car's own code is changed, and all is gone after a restart of the unit. For that reason it is careful:
 - Nothing is written if the whole code of `DIMManager.exe` is not, to the last byte, that of one of the two programs that were read, or if the object has a table that is not known. `tests/dimmanager.py` has the way in run on a PC.
 - The car is first asked for its head-up display. Without one (or with a kind that is not known) `DIMManager.exe` is not touched.
 - The library is loaded only when the phone guides for the first time, and it calls the car's functions only if the program is, byte for byte, one of the two that are known. With any other software version it does nothing.
 - If the app ends or falls silent, the turn is taken away after about three seconds. A fault inside the library is caught, and it then does nothing until the unit is restarted.
 - If the unit or the app stops while the library is being started, the file `hud.try` stays in the data folder, and the next run leaves it alone until the setting is chosen anew.
+- If it has given up, switching the setting off and on tries it once more, without a restart. A library that runs already is not loaded a second time.
+
+A phone that looks for another way stops guiding for a moment (0.1 to 4 s in the logs of one car) and then names the start of a route for a second or two before it names the turn again. The turn of before stays on the displays meanwhile, at most three seconds for each of the two.
 
 Switching it off takes the turn away at once; the library itself stays in memory, idle, until the unit restarts. A roundabout has an arrow only when the phone gives its exit angle. While the car's own navigation guides too, both write to the same place, so use one of them.
 In the [log](#logs) look for `[hud]`: it says whether the car has a head-up display, whether the software was recognised, and what went wrong.
+
+## The head-up display by messages
+With **Settings → Head-up → Method → Messages** (`hud_way = 1`; not on an IHU 3.0) nothing is put into `DIMManager.exe`. The app writes the same messages into the queue that the car's own navigation uses (`src/hudqueue.c`), and the car draws the sign, the words and the lanes.
+The way in, the messages and their order were found by Elliot Nash. Seen in one car, a V60 of 2020 with an IHU 3.2 and head-up display kind 5, with Google Maps and Waze. It can be changed while the phone guides: the one takes its turn away before the other begins.
+- The car is first asked for its head-up display. Without one (or with a kind that is not known) nothing is written.
+- Nothing is written in the first five seconds of a connection, nor while another message waits. What an earlier run may have left on the displays is taken away first.
+- If the unit or the app stops in the first seconds, the file `hudqueue.try` stays in the data folder. After two such runs in a row the next one leaves it alone until the setting is chosen anew; one may just be a car that was turned off. If the car does not answer twice in a row it is left alone until the app starts again, or until the setting is switched off and on. The settings page then says which of them it is, below the name of the switch.
+
+An arrow takes the car 0.3 to 1.7 s to draw. The car says so in the queue when it is done, and then it is shown; if it does not say so, after 2 s. Until then there are words and no arrow, rather than the last turn's. It has room for twenty, so the ones that are used most are drawn ahead. `hud_lanes = 0` leaves the lanes out.
+The line on the head-up display begins with the distance, written short ("190m Main Street"). The car chooses the size of the letters and cuts what does not fit, some 20 letters in that one car.
+
+**Turn appears** (`hud_seconds`, 0-120, 10 as it comes; 0: *Always*). The turn is put on both displays so many seconds before it, by the phone's own reckoning or by the metres of that time at 50 km/h, whichever says so first; its arrow is drawn already. It then stays until the next turn is much farther away than that.
+*Auto* (-1) goes by the speed of the car: 10 s up to 50 km/h and a second more for each 3 km/h, so 20 s and some 440 m at 80 km/h, 30 s and some 920 m from 110 km/h on. For that the car's GPS is asked for the speed; where the car is, is not used.
+
+**Volvo's bar** (`hud_band`) is the car's own line below the live map, which is there as soon as the car is told of a turn. The navigation app has its own card on the map and its own arrival below it, so the line would say the same twice. It can be changed at once. How many rows the line covers the phone is told when it connects, so that it draws its arrival above them.
+With nothing in it the line does not go: in a car it was a black strip along the lower edge of the map for as long as the arrow was on the windscreen. *Turn appears* keeps that short.
+- *Empty 1* (0, as it comes): the car is sent all of its fields, those of the line empty. *Empty 2* (1): those of the line are left out. In the one car where both were tried they look the same.
+- *Arrival* (2): when one is there and how far that is yet, as the phone writes both. With a song below the map the line is empty, as the phone's own arrival is above the song then.
+- *Turn* (3): the next turn once more.
+
+**Roundabouts.** One has an arrow when the phone gives its exit angle. Waze gives neither exit nor angle, only that it is a roundabout; but its card on the live map has the right sign, so the way out is read from that (`round_read` in `src/round.c`): the ring, and the arrow that leaves it. That needs the live map with **Turn by turn** on *App*.
+It is shown when two looks at the card agree; until then, and when it cannot be read, there is the word "Roundabout". The pictures stay in memory: nothing of them is kept. The cards kept in one car, where the phone was told protocol 1.6, were all read right, all of them to the right; the other ways were tried with drawn signs only.
+In the roundabout itself the phone names the way out as a turn of its own: what was there before it stays, without the distance, until the next turn.
 
 ## The small view
 Above the phone's picture, where the car itself takes the touches, stands the next turn while the phone guides (sign, distance, road), otherwise the song with its cover, otherwise the name of the app.

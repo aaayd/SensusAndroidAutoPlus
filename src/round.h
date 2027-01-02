@@ -11,3 +11,9 @@ int round_bearing(int cw, int angle);
  * the ring, the way in from the bottom, and the exit road with an arrowhead at `bearing` (as round_bearing gives it).
  * -1: where the exit lies is not known, so the ring and the way in alone: no arrow rather than a wrong one. */
 void round_icon(unsigned char *to, int side, int cw, int bearing);
+
+/* The other way round: which way the arrow points in a small sign of a roundabout that somebody else has drawn. It is looked for around the point cx, cy of a picture in gray,
+ * where its ring should be. size: how large it is, in percent of the one on Waze's card in a map of 140 dpi, whose ring has a radius of 5.5 points. Light on dark or dark on light.
+ * What it must have: one ground, a closed ring with nothing in it, the way in from below, and one arrow out of the ring that is drawn as strongly as that.
+ * The bearing as above, or -1: not found, or not beyond doubt. */
+int round_read(const unsigned char *gray, int w, int h, int cx, int cy, int size);

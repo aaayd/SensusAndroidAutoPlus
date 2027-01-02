@@ -56,6 +56,7 @@ class Other:
 
     def alloc(self, at, n):
         n = (n + 0xFFFF) & ~0xFFFF; at = 0 if at in self.taken else at
+        if at in self.regions: return 0                # it is in use, by a helper from before
         if not at: at = 0x22000000 + 0x100000 * len(self.regions)
         self.uc.mem_map(at, n); self.regions[at] = n; return at
 

@@ -224,11 +224,21 @@ static void look_at_display(void)
 /* ---- where the car is: AbstractQVICIFLocationCallback. Its second entry gives longitude and latitude in thousandths of a second of arc, then the
  * rest of the record (three shorts and eight bytes, whose meaning is not known) and the satellites. It is called about once a second. ---- */
 static int e7(int mas) { return mas / 9 * 25 + mas % 9 * 25 / 9; }      /* 3600000 to 10^7: fits in 32 bits all the way */
+static volatile int speed_cms;
+static volatile u32 speed_at;
+int car_speed_kmh(void)                                /* -1: not known, or not told any more */
+{
+  u32 at = speed_at;
+  return !at || (int)(GetTickCount() - at) > 5000 ? -1 : (speed_cms * 9 + 125) / 250;      /* `| 1` may put it a moment ahead of now */
+}
 static void place_gone(void *self) { (void)self; }
 static void place_told(void *self, int lon, int lat, u32 a, u32 b, u32 c, u32 d, const void *satellites, int count)
 {
   static int told;
-  (void)self; (void)a; (void)b; (void)c; (void)d; (void)satellites; (void)count;
+  (void)self; (void)a; (void)c; (void)d; (void)satellites; (void)count;
+  __atomic_store_n(&speed_cms, (int)(b & 0xFFFF), __ATOMIC_RELEASE);      /* over ground, in cm/s: found by Elliot Nash (icanflyit), seen right in a V60 */
+  __atomic_store_n(&speed_at, GetTickCount() | 1, __ATOMIC_RELEASE);
+  if (!g_set.car_position) return;                     /* asked for the speed only */
   if ((!lon && !lat) || lon < -648000000 || lon > 648000000 || lat < -324000000 || lat > 324000000) return;
   if (!told) { told = 1; LOG("[car] the first position has come"); }                /* never the position itself */
   session_location(e7(lat), e7(lon));
@@ -266,7 +276,7 @@ static DWORD car_thread(void *unused)
   for (u32 i = 0; ; i++) {
     int mode = g_set.night, car = dark(mode), n = mode ? mode == 2 : car;      /* keep reading the car during a manual override */
     if (n != night) { night = n; LOG("[car] Android Auto is told: %s%s", n ? "night" : "day", mode ? " (as set by hand)" : ""); session_night(n); }
-    if (display && g_set.car_position && !placing) { placing = 1; place_start(); }      /* only on a 3.2, and only once "Position: Car" is chosen: before that the car is not asked */
+    if (display && (g_set.car_position || (hud_queued() && g_set.hud_seconds < 0)) && !placing) { placing = 1; place_start(); }      /* only on a 3.2, and only once "Position: Car", or "Turn appears: Auto" for the head-up display, is chosen: before that the car is not asked */
     if (display) look_at_display();
     const int soon = doubt && !i;                      /* the first phone is told about its map: the second look comes sooner then */
     if (!soon) __atomic_store_n(&first_known, 1, __ATOMIC_RELEASE);
